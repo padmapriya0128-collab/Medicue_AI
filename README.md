@@ -1,36 +1,134 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 🩺 MediCue AI – AI-Powered Healthcare Platform
 
-## Getting Started
+**Making Healthcare Smarter, Simpler, and More Accessible with AI.** 💙
 
-First, run the development server:
+MediCue AI is an AI-powered healthcare platform designed to assist patients and doctors through intelligent medical X-ray analysis, medical report simplification, and AI-powered healthcare assistance.
+
+Our goal is to make medical information easier to understand and support healthcare professionals with preliminary AI-assisted insights.
+
+## ✨ Key Features
+
+### 👤 Patient Portal
+- 🔐 Patient Registration and Login
+- 📤 Upload X-ray Images and Previous Medical Reports
+- 📋 View Scan History
+- 🔍 Compare Previous and Current Scans
+- 🧠 AI-Assisted X-ray Analysis
+- 📄 Simplify Complex Medical Reports
+- 💬 AI Healthcare Assistant
+- 🏥 Find Doctors and Explore Doctor Profiles
+- 📅 Manage Appointments
+- 🩺 Discover Medical Camps and Health Workshops
+
+### 👨‍⚕️ Doctor Portal
+- 🔐 Doctor Registration and Login
+- 📊 Interactive Doctor Dashboard
+- 📂 View and Review Patient Cases
+- 🩻 Upload Personal X-ray Images for AI-Assisted Analysis
+- 🔬 Review Preliminary AI Findings
+- 📅 Manage Appointments
+- 👤 Doctor Profile Management
+- 🤖 AI Healthcare Assistant for Doctors
+
+## 🛠️ Technology Stack
+
+### 🎨 Frontend
+- ⚛️ React
+- ▲ Next.js (App Router)
+- 📘 TypeScript
+- 🎨 Tailwind CSS
+- 📝 React Hook Form
+- ✅ Zod
+- 🔄 TanStack Query
+
+### ⚙️ Backend (Planned Integration)
+- 🐍 Python
+- 🚀 FastAPI
+- ☁️ Supabase
+- 🗄️ PostgreSQL
+- 🔎 pgvector
+- 🛡️ Pydantic
+- 🧠 Retrieval-Augmented Generation (RAG)
+
+## 🚀 Getting Started
+
+Follow these steps to run the project locally.
+
+### 📌 Prerequisites
+Make sure you have installed:
+- Node.js
+- npm
+- Git
+
+### 1️⃣ Clone the Repository
+
+```bash
+git clone https://github.com/padmapriya0128-collab/Medicue_AI.git
+```
+
+### 2️⃣ Navigate to the Project Folder
+
+```bash
+cd Medicue_AI
+```
+
+### 3️⃣ Install Dependencies
+
+```bash
+npm install
+```
+
+### 4️⃣ Start the Development Server
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### 5️⃣ Open in Browser 🌐
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Visit:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+http://localhost:3000
 
-## Learn More
+## 📁 Project Structure
 
-To learn more about Next.js, take a look at the following resources:
+```text
+Medicue_AI/
+├── app/                 # Next.js application pages
+├── components/          # Reusable UI components
+├── public/              # Static assets
+├── package.json         # Project dependencies
+├── tsconfig.json        # TypeScript configuration
+├── next.config.ts       # Next.js configuration
+└── README.md            # Project documentation
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+*Note: The folder structure is illustrative and may vary based on implementation.*
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## 📍 Project Status
 
-## Deploy on Vercel
+🚧 Frontend development is in progress, covering both Patient and Doctor portals.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+🔗 Backend integration and AI-powered functionality are planned as the next development stages.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## ⚠️ Medical Disclaimer
+
+MediCue AI provides preliminary AI-assisted healthcare insights and is designed to support, not replace, professional medical judgment.
+
+All AI-generated findings must be independently reviewed and verified by qualified healthcare professionals. It does not replace medical diagnosis, treatment, or professional advice.
+
+## 👥 Contributors
+
+- 👩‍💻 **Padmaa Priya** – Frontend Development
+- 👩‍💻 **Saniya** – Backend Development and Doctor-side Workflow
+
+## 💙 Our Vision
+
+To make healthcare information more accessible, understandable, and supportive through the power of Artificial Intelligence.
+
+---
+
+<p align="center">
+  🩺 <b>MediCue AI</b><br/>
+  <i>Smarter Insights. Better Understanding. Healthier Futures.</i> 💙
+</p>
