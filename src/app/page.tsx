@@ -1,67 +1,203 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import { useRouter } from "next/navigation";
+import React, { useState } from "react";
+import {
+  Alert,
+  Badge,
+  BrandLogo,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui";
+import { ROUTES } from "@/lib/navigation/routes";
+import type { UserRole } from "@/types";
+
+/**
+ * Welcome and Role Selection screen (START -> Select Role: Patient / Doctor).
+ * Patient directs to Patient Authentication; Doctor remains separated and unimplemented
+ * in this Patient Side scope.
+ */
+export default function RoleSelectionPage() {
+  const router = useRouter();
+  const [selectedRole, setSelectedRole] = useState<UserRole | null>(null);
+  const [showDoctorNotice, setShowDoctorNotice] = useState(false);
+
+  const handleSelectPatient = () => {
+    setSelectedRole("patient");
+    setShowDoctorNotice(false);
+    router.push(ROUTES.patient.login);
+  };
+
+  const handleSelectDoctor = () => {
+    setSelectedRole("doctor");
+    setShowDoctorNotice(false);
+    router.push(ROUTES.doctor.login);
+  };
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
+    <div className="min-h-screen flex flex-col bg-ice-blue">
+      <header className="h-16 bg-medical-blue text-clinical-white border-b border-medical-blue px-4 sm:px-6 flex items-center justify-between gap-4">
+        <BrandLogo variant="dark" showTagline />
+        <span className="font-medical text-xs bg-clinical-white/10 px-3 py-1 rounded text-ice-blue">
+          Select Role
+        </span>
+      </header>
+
+      <main className="flex-1 flex items-center justify-center px-4 py-10 sm:px-6">
+        <div className="w-full max-w-3xl space-y-6">
+          <div className="text-center space-y-2">
+            <p className="font-medical text-xs uppercase tracking-wider text-medical-blue">
+              AI-Powered Healthcare Assistance Platform
+            </p>
+            <h1 className="font-heading text-2xl sm:text-3xl font-bold text-charcoal">
+              Welcome to MediCue AI
+            </h1>
+            <p className="font-sans text-sm sm:text-base text-charcoal/80 max-w-xl mx-auto">
+              Making healthcare information easier to understand through
+              AI-assisted X-ray analysis, simplified medical reports, and
+              accessible healthcare services. Select your role to continue.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {/* Patient Role Card */}
+            <Card
+              className={`flex flex-col justify-between transition-colors duration-150 ${
+                selectedRole === "patient" ? "border-medical-blue" : ""
+              }`}
             >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
+              <CardHeader>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <div className="h-10 w-10 rounded-md bg-ice-blue border border-navy-grey flex items-center justify-center text-medical-blue">
+                    <svg
+                      width="20"
+                      height="20"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <circle
+                        cx="12"
+                        cy="8"
+                        r="4"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                      />
+                      <path
+                        d="M5 20C5 16.7 8.1 14 12 14C15.9 14 19 16.7 19 20"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  </div>
+                  <Badge variant="info">Patient Side</Badge>
+                </div>
+                <CardTitle>I am a Patient</CardTitle>
+                <CardDescription>
+                  Upload X-rays and reports, view AI-assisted explanations,
+                  compare scan history, find specialists, and explore medical
+                  camps.
+                </CardDescription>
+              </CardHeader>
+
+              <CardContent className="space-y-2.5 pt-4">
+                <Button
+                  variant="primary"
+                  size="lg"
+                  fullWidth
+                  onClick={handleSelectPatient}
+                >
+                  Continue to Patient Login
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="md"
+                  fullWidth
+                  onClick={() => router.push(ROUTES.patient.register)}
+                >
+                  New Patient? Create Account
+                </Button>
+              </CardContent>
+            </Card>
+
+            {/* Doctor Role Card */}
+            <Card
+              className={`flex flex-col justify-between transition-colors duration-150 ${
+                selectedRole === "doctor" ? "border-medical-blue" : ""
+              }`}
             >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+              <CardHeader>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <div className="h-10 w-10 rounded-md bg-ice-blue border border-navy-grey flex items-center justify-center text-medical-blue">
+                    <svg
+                      width="20"
+                      height="20"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M9 3H15V8H20V14H15V19H9V14H4V8H9V3Z"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </div>
+                  <Badge variant="neutral">Separate Portal</Badge>
+                </div>
+                <CardTitle>I am a Doctor</CardTitle>
+                <CardDescription>
+                  Review pending patient cases, inspect X-ray scans and AI
+                  heatmaps, modify clinical notes, and sign verified reports.
+                </CardDescription>
+              </CardHeader>
+
+              <CardContent className="space-y-2.5 pt-4">
+                <Button
+                  variant="primary"
+                  size="lg"
+                  fullWidth
+                  onClick={handleSelectDoctor}
+                >
+                  Continue to Doctor Login
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="md"
+                  fullWidth
+                  onClick={() => router.push(ROUTES.doctor.register)}
+                >
+                  New Doctor? Register Account
+                </Button>
+              </CardContent>
+            </Card>
+          </div>
+
+          {showDoctorNotice && (
+            <Alert
+              variant="info"
+              title="Doctor Side Not Enabled Yet"
+              action={
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={handleSelectPatient}
+                >
+                  Go to Patient Login
+                </Button>
+              }
+            >
+              The Doctor authentication and dashboard workflows are separated
+              from Patient Side development and are not implemented in this
+              phase.
+            </Alert>
+          )}
         </div>
       </main>
     </div>
