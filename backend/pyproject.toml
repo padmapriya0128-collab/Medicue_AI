@@ -1,0 +1,14 @@
+[project]
+name = "medicue-ai-backend"
+version = "1.0.0"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+markers = [
+    "asyncio: mark the test as an asyncio test",
+]
+
+[tool.ruff]
+line-length = 100
