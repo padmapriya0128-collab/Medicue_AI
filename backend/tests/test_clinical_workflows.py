@@ -111,6 +111,7 @@ async def _make_analysis(
     status="completed",
     findings="Likely normal findings.",
     predicted="No Finding",
+    confidence_values=None,
 ):
     analysis = AIAnalysis(
         id=uuid.uuid4(),
@@ -121,6 +122,7 @@ async def _make_analysis(
         status=status,
         predicted_class=predicted,
         confidence=0.9,
+        confidence_values=confidence_values,
         findings=findings,
         error_message=None,
     )
@@ -399,8 +401,10 @@ async def test_patient_simplify_report_success(client, db_session, fake_llm):
     assert "heart size" in data["simplifiedOverview"].lower()
     assert len(data["termBreakdowns"]) >= 1
     assert "disclaimer" in data
-    assert "not a diagnosis" in data["disclaimer"].lower()
-    assert data["questionsForDoctor"]
+    disclaimer_lower = data["disclaimer"].lower()
+    assert "do not establish a diagnosis" in disclaimer_lower or "not a diagnosis" in disclaimer_lower
+    assert "healthcare professional" in disclaimer_lower
+    assert data["doctorQuestions"]
 
 
 @pytest.mark.asyncio
@@ -450,20 +454,27 @@ async def test_patient_simplify_report_unknown_report(client, db_session):
 
 @pytest.mark.asyncio
 async def test_patient_compare_scans_success(client, db_session):
+    from app.services.comparison import TORCHXRAYVISION_PATHOLOGY_LABELS
+
+    baseline_scores = {label: 0.1 for label in TORCHXRAYVISION_PATHOLOGY_LABELS}
+    followup_scores = {label: 0.1 for label in TORCHXRAYVISION_PATHOLOGY_LABELS}
+
     patient = await _make_patient(db_session)
     baseline = await _make_scan(db_session, patient, category="Chest X-Ray")
     followup = await _make_scan(db_session, patient, category="Chest X-Ray")
-    base_analysis = await _make_analysis(
+    await _make_analysis(
         db_session,
         baseline,
         predicted="No Finding",
         findings="No acute findings.",
+        confidence_values=baseline_scores,
     )
-    follow_analysis = await _make_analysis(
+    await _make_analysis(
         db_session,
         followup,
         predicted="No Finding",
         findings="No acute findings.",
+        confidence_values=followup_scores,
     )
 
     await db_session.close()
@@ -479,9 +490,10 @@ async def test_patient_compare_scans_success(client, db_session):
     assert data["previousScan"]["id"] == str(baseline.id)
     assert data["currentScan"]["id"] == str(followup.id)
     assert data["timeSpanLabel"] is not None
+    assert data["comparisonStatus"] == "complete"
+    assert len(data["allPathologies"]) == 18
     assert len(data["historicalFindings"]) == 2
-    assert "Chest X-Ray" in data["comparisonSummary"]
-    assert "AI analysis is available for both scans" in data["comparisonSummary"]
+    assert "comparable pathologies" in data["comparisonSummary"].lower()
 
 
 @pytest.mark.asyncio

@@ -35,6 +35,11 @@ export const DOCTOR_NAV_GROUPS: NavGroup[] = [
     title: "Schedule & Profile",
     items: [
       {
+        label: "Manage Availability",
+        href: ROUTES.doctor.availability,
+        icon: "calendar",
+      },
+      {
         label: "Appointments",
         href: ROUTES.doctor.appointments,
         icon: "calendar",

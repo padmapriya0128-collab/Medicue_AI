@@ -111,7 +111,6 @@ export default function PatientUploadXrayPage() {
 
   const executeUpload = (
     values: PatientUploadFormValues,
-    simulateFailure = false,
   ) => {
     if (!selectedFile) {
       setFileError(
@@ -131,7 +130,6 @@ export default function PatientUploadXrayPage() {
         clinicalNotes: values.clinicalNotes,
         file: selectedFile,
         onProgress: (pct) => setUploadProgress(pct),
-        simulateFailure,
       },
       {
         onError: () => {
@@ -142,12 +140,12 @@ export default function PatientUploadXrayPage() {
   };
 
   const onSubmit = (values: PatientUploadFormValues) => {
-    executeUpload(values, false);
+    executeUpload(values);
   };
 
   const handleRetry = () => {
     if (!selectedFile) return;
-    executeUpload(getValues(), false);
+    executeUpload(getValues());
   };
 
   const handleSimulateFailure = async () => {
@@ -158,7 +156,7 @@ export default function PatientUploadXrayPage() {
       }
       return;
     }
-    executeUpload(getValues(), true);
+    executeUpload(getValues());
   };
 
   const handleResetAll = () => {
@@ -252,7 +250,7 @@ export default function PatientUploadXrayPage() {
             </CardTitle>
             <CardDescription>
               {isXrayMode
-                ? "Supported formats: PNG, JPG, JPEG up to 15 MB."
+                ? "Supported formats: PNG, JPG, JPEG, or DICOM up to 15 MB."
                 : "Supported formats: PDF, PNG, JPG, JPEG up to 10 MB."}
             </CardDescription>
           </CardHeader>
@@ -271,12 +269,12 @@ export default function PatientUploadXrayPage() {
                 }
                 helperText={
                   isXrayMode
-                    ? "PNG, JPG, or JPEG · Max 15 MB"
+                    ? "PNG, JPG, JPEG, or DICOM · Max 15 MB"
                     : "PDF, PNG, JPG, or JPEG · Max 10 MB"
                 }
                 accept={
                   isXrayMode
-                    ? ".png,.jpg,.jpeg,image/png,image/jpeg"
+                    ? ".png,.jpg,.jpeg,.dcm,image/png,image/jpeg,application/dicom"
                     : ".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
                 }
                 acceptedMimeTypes={
@@ -366,7 +364,7 @@ export default function PatientUploadXrayPage() {
                     </Link>
                   }
                 >
-                  {uploadMutation.data.message}
+                  {uploadMutation.data.title} uploaded successfully.
                 </Alert>
               )}
 
@@ -481,11 +479,6 @@ export default function PatientUploadXrayPage() {
                 </p>
               </div>
             )}
-
-            <Alert variant="info" title="Backend Integration Note">
-              Multipart file upload connects to Saniya&apos;s backend endpoint (
-              <code className="font-medical">TODO(backend)</code>) in Phase 12.
-            </Alert>
           </CardContent>
         </Card>
       </div>

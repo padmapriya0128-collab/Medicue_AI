@@ -289,19 +289,23 @@ async def request_document_ocr(
     document = await _document_or_404(db, document_id, current_user.id)
     retry = bool(request and request.retry)
 
-    # Check for existing completed OCR result
+    # Check for any existing OCR result (regardless of status)
     existing_result = None
     if document.ocr_results:
-        # Find the first completed result (most recent may be at end)
-        for result in reversed(document.ocr_results):
-            if result.status == "completed":
-                existing_result = result
-                break
+        existing_result = document.ocr_results[-1]
 
     if existing_result and not retry:
         return _ocr_to_response(existing_result)
 
-    if existing_result is None:
+    if existing_result:
+        # Reuse the existing result row for retry (preserve UNIQUE constraint)
+        result = existing_result
+        result.status = "pending"
+        result.error_message = None
+        result.extracted_text = None
+        await db.commit()
+        await db.refresh(result)
+    else:
         result = OcrResult(
             patient_id=current_user.id,
             document_id=document.id,
@@ -462,10 +466,16 @@ async def get_doctor_document_ocr(
 
 @router.get(
     "/ocr/engine",
-    responses={200: {"model": dict}},
+    responses={
+        200: {"model": dict},
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+    },
 )
-async def ocr_engine_status():
-    """Report whether the local OCR engine is available."""
+async def ocr_engine_status(
+    current_user: User = Depends(require_role(["patient", "doctor"])),
+):
+    """Report whether the local OCR engine is available to authenticated users."""
     info = ocr_engine_info()
     return {
         "available": info.available,

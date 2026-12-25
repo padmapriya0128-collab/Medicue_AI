@@ -25,6 +25,9 @@ import { ROUTES } from "@/lib/navigation/routes";
 import {
   usePatientXrayAnalysis,
   useRequestDoctorReview,
+  useRequestPatientGradCam,
+  usePatientReviewRequest,
+  type GradCamHeatmapResponse,
 } from "@/lib/queries/usePatientAiAssistance";
 import { usePatientScans } from "@/lib/queries/usePatientRecords";
 import {
@@ -44,6 +47,10 @@ function PatientXrayAnalysisContent() {
     undefined,
   );
   const [reviewRequestedLocally, setReviewRequestedLocally] = useState(false);
+  const [selectedPathology, setSelectedPathology] = useState<string>("");
+  const [activeGradCam, setActiveGradCam] =
+    useState<(GradCamHeatmapResponse & { version: number }) | null>(null);
+  const [showHeatmapOverlay, setShowHeatmapOverlay] = useState(false);
 
   const {
     data: analysis,
@@ -54,9 +61,13 @@ function PatientXrayAnalysisContent() {
   } = usePatientXrayAnalysis(selectedScanId);
 
   const reviewMutation = useRequestDoctorReview();
+  const gradCamMutation = useRequestPatientGradCam();
+  const { data: reviewRequest } = usePatientReviewRequest(selectedScanId);
 
   const effectiveScanId =
     selectedScanId || (localFile ? `local:${localFile.name}` : "");
+
+  const canRequestReview = Boolean(selectedScanId) && !effectiveScanId.startsWith("local:");
 
   const {
     register,
@@ -104,10 +115,51 @@ function PatientXrayAnalysisContent() {
     [scans],
   );
 
+  const pathologyOptions = useMemo(() => {
+    const scores = analysis?.confidenceValues;
+    if (!scores) return [];
+    return Object.entries(scores)
+      .filter(([, score]) => typeof score === "number" && Number.isFinite(score))
+      .sort((a, b) => b[1] - a[1])
+      .map(([label, score]) => ({
+        value: label,
+        label: `${label} (${(score * 100).toFixed(1)}%)`,
+      }));
+  }, [analysis?.confidenceValues]);
+
+  const effectivePathology =
+    selectedPathology &&
+    pathologyOptions.some((opt) => opt.value === selectedPathology)
+      ? selectedPathology
+      : (pathologyOptions[0]?.value ?? "");
+
+  const effectiveHeatmapUrl = useMemo(() => {
+    if (activeGradCam?.scanId === selectedScanId) {
+      const separator = activeGradCam.heatmapUrl.includes("?") ? "&" : "?";
+      return `${activeGradCam.heatmapUrl}${separator}v=${activeGradCam.version}`;
+    }
+    return analysis?.heatmapUrl;
+  }, [activeGradCam, analysis?.heatmapUrl, selectedScanId]);
+
+  const onGenerateGradCam = () => {
+    if (!selectedScanId || !effectivePathology) return;
+    gradCamMutation.reset();
+    gradCamMutation.mutate(
+      { scanId: selectedScanId, pathology: effectivePathology },
+      {
+        onSuccess: (result) => {
+          setActiveGradCam({ ...result, version: Date.now() });
+          setShowHeatmapOverlay(true);
+        },
+      },
+    );
+  };
+
   const reviewStatus =
-    analysis?.doctorReviewStatus === "verified"
+    reviewRequest?.status === "completed"
       ? "verified"
-      : analysis?.doctorReviewStatus === "pending_review" ||
+      : reviewRequest?.status === "pending" ||
+          reviewRequest?.status === "in_review" ||
           reviewRequestedLocally
         ? "pending_review"
         : "not_requested";
@@ -162,8 +214,12 @@ function PatientXrayAnalysisContent() {
             value={selectedScanId}
             onChange={(e) => {
               setSelectedScanId(e.target.value);
+              setSelectedPathology("");
+              setActiveGradCam(null);
+              setShowHeatmapOverlay(false);
               setReviewRequestedLocally(false);
               reviewMutation.reset();
+              gradCamMutation.reset();
             }}
           />
         </div>
@@ -172,14 +228,16 @@ function PatientXrayAnalysisContent() {
       {/* Main Split Grid matching desktop_screen.png */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left: X-ray Viewer */}
-        <div className="xl:col-span-7">
+        <div className="xl:col-span-7 space-y-4">
           <XrayViewer
             title={
               analysis?.scanTitle ??
               (localFile ? `LOCAL PREVIEW · ${localFile.name}` : "X-RAY VIEWER")
             }
             imageUrl={analysis?.imageUrl ?? localPreviewUrl}
-            heatmapUrl={analysis?.heatmapUrl}
+            heatmapUrl={effectiveHeatmapUrl}
+            showHeatmap={showHeatmapOverlay}
+            onShowHeatmapChange={setShowHeatmapOverlay}
             imageQuality={analysis?.imageQuality}
             viewType={analysis?.viewType}
             exposure={analysis?.exposure}
@@ -203,6 +261,78 @@ function PatientXrayAnalysisContent() {
               reviewMutation.reset();
             }}
           />
+
+          {selectedScanId && pathologyOptions.length > 0 && (
+            <Card>
+              <CardHeader className="pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <CardTitle className="text-base">
+                    Grad-CAM Pathology Heatmap
+                  </CardTitle>
+                  <Badge variant="info">AI Explanation Only</Badge>
+                </div>
+                <CardDescription>
+                  Select any of the 18 pathology labels to generate a Grad-CAM
+                  attention map from the DenseNet-121 model.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+                  <div className="flex-1">
+                    <Select
+                      label="Pathology Label"
+                      options={pathologyOptions}
+                      value={effectivePathology}
+                      onChange={(e) => setSelectedPathology(e.target.value)}
+                      disabled={gradCamMutation.isPending}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={
+                      !selectedScanId ||
+                      !effectivePathology ||
+                      gradCamMutation.isPending
+                    }
+                    isLoading={gradCamMutation.isPending}
+                    loadingText="Generating..."
+                    onClick={onGenerateGradCam}
+                  >
+                    Generate Grad-CAM
+                  </Button>
+                </div>
+
+                {activeGradCam?.scanId === selectedScanId && (
+                  <p className="font-sans text-xs text-charcoal/85">
+                    Active heatmap:{" "}
+                    <span className="font-semibold">
+                      {activeGradCam.pathology}
+                    </span>
+                    {activeGradCam.score !== null &&
+                      ` (${(activeGradCam.score * 100).toFixed(1)}%)`}
+                    {activeGradCam.targetLayer
+                      ? ` · Layer: ${activeGradCam.targetLayer}`
+                      : ""}
+                    . Use the <span className="font-semibold">AI Overlay</span>{" "}
+                    button on the viewer to toggle it over the original X-ray.
+                  </p>
+                )}
+
+                {gradCamMutation.isError && (
+                  <Alert variant="alert" title="Grad-CAM Unavailable">
+                    {gradCamMutation.error.message}
+                  </Alert>
+                )}
+
+                <p className="font-sans text-[11px] text-charcoal/70 leading-relaxed">
+                  AI explanation heatmap only — highlights regions that
+                  influenced the model score. Not a clinical diagnosis or proof
+                  of disease location.
+                </p>
+              </CardContent>
+            </Card>
+          )}
         </div>
 
         {/* Right: AI Report Summary, Simplified Explanation & Doctor Review */}
@@ -248,20 +378,33 @@ function PatientXrayAnalysisContent() {
                 >
                   {analysisError.message}
                 </Alert>
+              ) : analysis?.errorMessage ? (
+                <Alert variant="alert" title="Analysis Not Available">
+                  {analysis.errorMessage}
+                </Alert>
               ) : analysis && analysis.findings.length > 0 ? (
-                <ol className="space-y-2.5 list-decimal pl-5 font-sans text-sm text-charcoal">
-                  {analysis.findings.map((finding) => (
-                    <li key={finding.id} className="leading-relaxed">
-                      <span className="font-semibold">{finding.label}: </span>
-                      <span>{finding.description}</span>
-                    </li>
-                  ))}
-                </ol>
+                <div className="space-y-4">
+                  <ol className="space-y-2.5 list-decimal pl-5 font-sans text-sm text-charcoal">
+                    {analysis.findings.map((finding) => (
+                      <li key={finding.id} className="leading-relaxed">
+                        <span className="font-semibold">{finding.label}: </span>
+                        <span>{finding.description}</span>
+                      </li>
+                    ))}
+                  </ol>
+                  {analysis.simplifiedSummary && (
+                    <div className="rounded-md border border-navy-grey bg-ice-blue/50 p-3 text-xs font-sans text-charcoal/85 leading-relaxed">
+                      <span className="font-semibold text-charcoal">
+                        Model Summary:{" "}
+                      </span>
+                      {analysis.simplifiedSummary}
+                    </div>
+                  )}
+                </div>
               ) : (
                 <EmptyState
                   title="No AI Findings Loaded"
                   description="Preliminary AI imaging findings and heatmap overlays will appear here once backend analysis data is returned for a selected scan."
-                  backendNote="TODO(backend): Connect GET /patient/scans/:id/analysis in Phase 12"
                 />
               )}
 
@@ -333,6 +476,32 @@ function PatientXrayAnalysisContent() {
                   A clinician has reviewed this scan and published a verified
                   report.
                 </Alert>
+              ) : reviewStatus === "verified" ? (
+                <Alert variant="info" title="Doctor Review Completed">
+                  <div className="space-y-2">
+                    <p>
+                      A doctor has completed their review of this scan. Their
+                      findings and observations are shown below.
+                    </p>
+                    {reviewRequest?.findings && (
+                      <p>
+                        <span className="font-semibold">Findings: </span>
+                        {reviewRequest.findings}
+                      </p>
+                    )}
+                    {reviewRequest?.observations && (
+                      <p>
+                        <span className="font-semibold">Observations: </span>
+                        {reviewRequest.observations}
+                      </p>
+                    )}
+                    <p className="text-xs">
+                      This is the reviewing doctor&apos;s assessment. A separate
+                      verified report is published only when the practice issues
+                      one.
+                    </p>
+                  </div>
+                </Alert>
               ) : (
                 <form
                   onSubmit={handleSubmit(onRequestReview)}
@@ -373,8 +542,10 @@ function PatientXrayAnalysisContent() {
                         </Link>
                       }
                     >
-                      {reviewMutation.data?.message ??
-                        "Your scan is awaiting clinician review. Verified reports will appear under Medical Reports once approved."}
+                      {reviewRequest?.findings ||
+                      reviewRequest?.observations
+                        ? "Your scan review is complete. Review findings and observations are shown above."
+                        : "Your scan is awaiting clinician review. Verified reports will appear under Medical Reports once approved."}
                     </Alert>
                   )}
 
@@ -383,16 +554,16 @@ function PatientXrayAnalysisContent() {
                     variant="primary"
                     fullWidth
                     disabled={
-                      !effectiveScanId || reviewStatus === "pending_review"
+                      !canRequestReview || reviewStatus === "pending_review"
                     }
                     isLoading={reviewMutation.isPending}
                     loadingText="Submitting review request..."
                   >
                     {reviewStatus === "pending_review"
                       ? "Doctor Review Requested"
-                      : effectiveScanId
-                        ? "Request Doctor Review"
-                        : "Select or Load Scan to Request Review"}
+                      : !canRequestReview
+                        ? "Select a Backend Scan to Request Review"
+                        : "Request Doctor Review"}
                   </Button>
                 </form>
               )}

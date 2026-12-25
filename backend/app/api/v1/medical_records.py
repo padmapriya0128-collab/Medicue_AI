@@ -14,6 +14,8 @@ from app.models.user import (
     User,
     MedicalRecord,
     MedicalReport,
+    GeneratedReport,
+    AIAnalysis,
     Case,
     Appointment,
 )
@@ -83,6 +85,55 @@ def _report_to_response(report: MedicalReport) -> MedicalReportResponse:
         verifiedAt=report.verified_at.isoformat() if report.verified_at else None,
         medicalRecordId=str(report.medical_record_id) if report.medical_record_id else None,
         caseId=str(report.case_id) if report.case_id else None,
+    )
+
+
+async def _generated_report_to_detail_response(
+    db: AsyncSession,
+    report: GeneratedReport,
+    *,
+    prefix: str,
+) -> MedicalReportResponse:
+    scan_id: Optional[str] = None
+    if report.analysis_id is not None:
+        analysis_result = await db.execute(
+            select(AIAnalysis.scan_id).where(AIAnalysis.id == report.analysis_id)
+        )
+        linked_scan_id = analysis_result.scalar_one_or_none()
+        if linked_scan_id is not None:
+            scan_id = str(linked_scan_id)
+    elif report.source_record_type == "scan" and report.source_record_id is not None:
+        scan_id = str(report.source_record_id)
+
+    readable_type = (report.report_type or "medical").replace("_", " ")
+    if report.generation_status == "failed" and report.error_message:
+        summary = f"Generated {readable_type} PDF report failed: {report.error_message}"
+    else:
+        summary = (
+            f"Generated {readable_type} PDF report "
+            f"(status: {report.generation_status}). "
+            "Use View PDF or Download PDF to inspect the complete document."
+        )
+
+    return MedicalReportResponse(
+        id=str(report.id),
+        title=report.title,
+        sourceType="ai_summary",
+        createdAt=report.created_at.isoformat(),
+        status="preliminary",
+        scanId=scan_id,
+        summary=summary,
+        keyFindings=[],
+        doctorNotes=None,
+        verifiedBy=None,
+        verifiedAt=None,
+        medicalRecordId=None,
+        caseId=None,
+        downloadUrl=f"{prefix}/reports/{report.id}/download",
+        reportType=report.report_type,
+        generationStatus=report.generation_status,
+        fileSizeBytes=report.file_size_bytes,
+        pageCount=report.page_count,
     )
 
 
@@ -362,9 +413,34 @@ async def get_patient_report(
     current_user: User = Depends(require_role(["patient"])),
     db: AsyncSession = Depends(get_db),
 ):
-    """Retrieve one of the authenticated patient's medical reports."""
-    return _report_to_response(
-        await _get_report_or_404(db, report_id, current_user.id)
+    """Retrieve a legacy MedicalReport or GeneratedReport owned by the authenticated patient."""
+    result = await db.execute(
+        select(MedicalReport)
+        .options(selectinload(MedicalReport.verified_by))
+        .where(
+            MedicalReport.id == report_id,
+            MedicalReport.patient_id == current_user.id,
+        )
+    )
+    report = result.scalar_one_or_none()
+    if report:
+        return _report_to_response(report)
+
+    generated_result = await db.execute(
+        select(GeneratedReport).where(
+            GeneratedReport.id == report_id,
+            GeneratedReport.patient_id == current_user.id,
+        )
+    )
+    generated = generated_result.scalar_one_or_none()
+    if generated:
+        return await _generated_report_to_detail_response(
+            db, generated, prefix="/patient"
+        )
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Medical report not found.",
     )
 
 
@@ -459,21 +535,38 @@ async def get_doctor_report(
     current_user: User = Depends(require_role(["doctor"])),
     db: AsyncSession = Depends(get_db),
 ):
-    """Retrieve a report for a patient the doctor is authorized to treat."""
+    """Retrieve a legacy MedicalReport or GeneratedReport for an authorized patient."""
     result = await db.execute(
         select(MedicalReport)
         .options(selectinload(MedicalReport.verified_by))
         .where(MedicalReport.id == report_id)
     )
     report = result.scalar_one_or_none()
-    if not report:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Medical report not found.",
+    if report:
+        if not await _doctor_can_access_patient(db, current_user.id, report.patient_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You are not authorized to access this medical report.",
+            )
+        return _report_to_response(report)
+
+    generated_result = await db.execute(
+        select(GeneratedReport).where(GeneratedReport.id == report_id)
+    )
+    generated = generated_result.scalar_one_or_none()
+    if generated:
+        if not await _doctor_can_access_patient(
+            db, current_user.id, generated.patient_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You are not authorized to access this medical report.",
+            )
+        return await _generated_report_to_detail_response(
+            db, generated, prefix="/doctor"
         )
-    if not await _doctor_can_access_patient(db, current_user.id, report.patient_id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You are not authorized to access this medical report.",
-        )
-    return _report_to_response(report)
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Medical report not found.",
+    )

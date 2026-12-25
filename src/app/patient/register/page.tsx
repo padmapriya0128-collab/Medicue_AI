@@ -35,7 +35,11 @@ export default function PatientRegisterPage() {
 
   const onSubmit = (values: PatientRegisterInput) => {
     registerMutation.reset();
-    registerMutation.mutate(values);
+    registerMutation.mutate(values, {
+      onSuccess: () => {
+        router.push(ROUTES.patient.login);
+      },
+    });
   };
 
   return (
@@ -123,7 +127,7 @@ export default function PatientRegisterPage() {
         {registerMutation.isSuccess && (
           <Alert
             variant="info"
-            title="Registration Validated"
+            title="Registration Successful"
             action={
               <Button
                 type="button"

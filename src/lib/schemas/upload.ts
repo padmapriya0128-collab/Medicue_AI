@@ -1,6 +1,10 @@
 import { z } from "zod";
 
-export const XRAY_ACCEPTED_MIME_TYPES = ["image/png", "image/jpeg"];
+export const XRAY_ACCEPTED_MIME_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "application/dicom",
+];
 export const XRAY_MAX_SIZE_MB = 15;
 
 export const REPORT_ACCEPTED_MIME_TYPES = [

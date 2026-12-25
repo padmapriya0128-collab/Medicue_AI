@@ -16,6 +16,7 @@ import {
   EmptyState,
   Spinner,
 } from "@/components/ui";
+import { API_BASE_URL } from "@/lib/api/client";
 import { ROUTES } from "@/lib/navigation/routes";
 import { usePatientReportDetail } from "@/lib/queries/usePatientRecords";
 
@@ -87,8 +88,7 @@ function PatientReportDetailContent() {
           <CardContent className="space-y-4">
             <EmptyState
               title="No Report Data Returned"
-              description="Individual report details, simplified summaries, and doctor verification signatures will load once connected to the backend."
-              backendNote="TODO(backend): Connect GET /patient/reports/:id via TanStack Query in Phase 12"
+              description="This report could not be retrieved. It may have been removed or you may not have access to it."
               action={
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <Link href={ROUTES.patient.medicalReports}>
@@ -177,12 +177,32 @@ function PatientReportDetailContent() {
               )}
 
               <div className="flex flex-wrap items-center gap-3 pt-3 border-t border-navy-grey">
+                {report.downloadUrl && (
+                  <>
+                    <a
+                      href={`${API_BASE_URL}${report.downloadUrl}?inline=true`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <Button variant="primary">View PDF</Button>
+                    </a>
+                    <a
+                      href={`${API_BASE_URL}${report.downloadUrl}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <Button variant="secondary">Download PDF</Button>
+                    </a>
+                  </>
+                )}
                 <Link
                   href={ROUTES.patient.reportSimplificationForReport(
                     report.id,
                   )}
                 >
-                  <Button variant="primary">Simplify This Report</Button>
+                  <Button variant={report.downloadUrl ? "outline" : "primary"}>
+                    Simplify This Report
+                  </Button>
                 </Link>
                 {report.scanId ? (
                   <>

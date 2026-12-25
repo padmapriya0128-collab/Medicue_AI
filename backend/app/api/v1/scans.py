@@ -14,17 +14,24 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.models.user import AIAnalysis, Appointment, Case, Scan, User
 from app.schemas.auth import (
+    ImageComparisonStatusResponse,
+    PathologyComparisonResponse,
     ScanComparisonResponse,
     ScanComparisonScan,
     ScanResponse,
     ErrorResponse,
+)
+from app.services.comparison import (
+    AnalysisSnapshot,
+    PathologyComparisonItem,
+    compare_analyses,
 )
 from app.services.imaging import (
     UploadValidationError,
     create_processed,
     validate_upload,
 )
-from app.services.storage import get_storage
+from app.services.storage import StorageError, get_storage
 
 router = APIRouter()
 
@@ -99,10 +106,26 @@ async def _doctor_scan_or_404(
 
 def _scan_response_file(scan: Scan, *, prefer_processed: bool) -> tuple[Path, str]:
     storage = get_storage()
-    use_processed = prefer_processed and bool(scan.processed_storage_key)
-    key = scan.processed_storage_key if use_processed else scan.storage_key
-    media_type = "image/png" if use_processed else scan.mime_type
-    return storage.path(key), media_type
+    candidates: list[tuple[str, str]] = []
+    if prefer_processed and scan.processed_storage_key:
+        candidates.append((scan.processed_storage_key, "image/png"))
+    if scan.storage_key:
+        candidates.append((scan.storage_key, scan.mime_type))
+
+    for key, media_type in candidates:
+        if key.startswith(("http://", "https://")):
+            continue
+        try:
+            candidate_path = storage.path(key)
+        except StorageError:
+            continue
+        if candidate_path.is_file():
+            return candidate_path, media_type
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Scan image file is unavailable.",
+    )
 
 
 @router.post(
@@ -242,6 +265,9 @@ async def compare_patient_scans(
             title=scan.title,
             scanCategory=scan.scan_category,
             uploadedAt=scan.created_at.isoformat(),
+            examinationDate=None,
+            dateSource="upload_date",
+            dateLabel="Upload date",
             status="uploaded" if scan.processing_status == "processed" else "analyzing",
             imageUrl=f"/patient/scans/{scan.id}/view",
             resolution=(
@@ -251,41 +277,84 @@ async def compare_patient_scans(
             ),
             viewType=None,
             exposure=None,
+            analysisId=str(analysis.id) if analysis else None,
             analysisStatus=analysis.status if analysis else None,
+            modelIdentifier=analysis.model_identifier if analysis else None,
+            modelVersion=analysis.model_version if analysis else None,
             predictedClass=analysis.predicted_class if analysis else None,
             confidence=analysis.confidence if analysis else None,
             findings=analysis.findings if analysis else None,
         )
 
+    def _to_pathology_response(item: PathologyComparisonItem) -> PathologyComparisonResponse:
+        return PathologyComparisonResponse(
+            label=item.label,
+            baselineScore=item.baseline_score,
+            followupScore=item.followup_score,
+            scoreDifference=item.score_difference,
+            baselineDetected=item.baseline_detected,
+            followupDetected=item.followup_detected,
+            direction=item.direction,
+            meaningfulChange=item.meaningful_change,
+            category=item.category,
+            explanation=item.explanation,
+        )
+
     baseline_analysis = analyses.get(baseline.id)
     followup_analysis = analyses.get(followup.id)
 
-    categories = [baseline.scan_category, followup.scan_category]
-    if all(categories) and categories[0] != categories[1]:
-        summary = (
-            f"The scans are different categories ({categories[0]} vs {categories[1]}); "
-            "comparison is limited to available metadata."
+    baseline_snapshot = (
+        AnalysisSnapshot(
+            analysis_id=str(baseline_analysis.id),
+            scan_id=str(baseline_analysis.scan_id),
+            status=baseline_analysis.status,
+            model_identifier=baseline_analysis.model_identifier,
+            model_version=baseline_analysis.model_version,
+            confidence_values=baseline_analysis.confidence_values,
         )
-    else:
-        category = next((c for c in categories if c), "unknown")
-        summary = f"Both scans are {category}."
+        if baseline_analysis is not None
+        else None
+    )
+    followup_snapshot = (
+        AnalysisSnapshot(
+            analysis_id=str(followup_analysis.id),
+            scan_id=str(followup_analysis.scan_id),
+            status=followup_analysis.status,
+            model_identifier=followup_analysis.model_identifier,
+            model_version=followup_analysis.model_version,
+            confidence_values=followup_analysis.confidence_values,
+        )
+        if followup_analysis is not None
+        else None
+    )
+
+    structured = compare_analyses(
+        baseline_scan_id=str(baseline.id),
+        followup_scan_id=str(followup.id),
+        baseline_analysis=baseline_snapshot,
+        followup_analysis=followup_snapshot,
+        detection_threshold=settings.COMPARISON_DETECTION_THRESHOLD,
+        meaningful_change_threshold=settings.COMPARISON_MEANINGFUL_CHANGE_THRESHOLD,
+    )
 
     time_span_label = None
     if baseline.created_at and followup.created_at:
-        days = abs((followup.created_at - baseline.created_at).days)
-        time_span_label = f"{days} day(s) apart" if days else "Same upload date"
-
-    if baseline_analysis and followup_analysis:
-        if baseline_analysis.status == "completed" and followup_analysis.status == "completed":
-            summary += " AI analysis is available for both scans."
+        delta = followup.created_at - baseline.created_at
+        days = abs(delta.days)
+        if days == 0:
+            time_span_label = "Same upload date"
+        elif delta.total_seconds() < 0:
+            time_span_label = f"{days} day(s) apart (baseline uploaded after follow-up)"
         else:
-            summary += " AI analysis is available for at least one scan, but not both are completed."
-    elif baseline_analysis or followup_analysis:
-        summary += " AI analysis is available for one scan only."
-    else:
-        summary += " No AI analysis is available for either scan yet."
+            time_span_label = f"{days} day(s) apart"
 
-    summary += " Findings below reflect recorded analysis only; no change or progression is inferred."
+    summary = structured.comparison_summary
+    categories = [baseline.scan_category, followup.scan_category]
+    if all(categories) and categories[0] != categories[1]:
+        summary = (
+            f"The scans have different categories ({categories[0]} vs {categories[1]}); "
+            f"interpret comparisons cautiously. {summary}"
+        )
 
     historical_findings: list[str] = []
     for label, scan, analysis in (
@@ -301,12 +370,12 @@ async def compare_patient_scans(
                 if analysis.confidence is not None
                 else ""
             )
-            details.append(f"{analysis.predicted_class}{confidence}")
+            details.append(f"Highest-scoring label: {analysis.predicted_class}{confidence}")
         if analysis.findings:
             details.append(analysis.findings)
         if details:
             historical_findings.append(
-                f"{label} AI ({scan.scan_category or 'unknown'}, {scan.created_at.date().isoformat()}): "
+                f"{label} AI ({scan.scan_category or 'unknown'}, upload date {scan.created_at.date().isoformat()}): "
                 + " ".join(details)
             )
 
@@ -316,6 +385,27 @@ async def compare_patient_scans(
         comparisonSummary=summary,
         timeSpanLabel=time_span_label,
         historicalFindings=historical_findings,
+        comparisonStatus=structured.comparison_status,
+        statusMessage=structured.status_message,
+        detectionThreshold=structured.detection_threshold,
+        meaningfulChangeThreshold=structured.meaningful_change_threshold,
+        modelIdentifier=structured.model_identifier,
+        modelVersion=structured.model_version,
+        disclaimer=structured.disclaimer,
+        imageComparison=ImageComparisonStatusResponse(
+            performed=structured.image_comparison_performed,
+            method="side_by_side_visual_only",
+            reason=structured.image_comparison_reason,
+        ),
+        allPathologies=[_to_pathology_response(item) for item in structured.all_pathologies],
+        improvedFindings=[_to_pathology_response(item) for item in structured.improved_findings],
+        newFindings=[_to_pathology_response(item) for item in structured.new_findings],
+        persistentFindings=[_to_pathology_response(item) for item in structured.persistent_findings],
+        worsenedFindings=[_to_pathology_response(item) for item in structured.worsened_findings],
+        noLongerDetectedFindings=[
+            _to_pathology_response(item) for item in structured.no_longer_detected_findings
+        ],
+        missingPathologies=structured.missing_pathologies,
     )
 
 
@@ -385,6 +475,53 @@ async def download_patient_scan(
         media_type=media_type,
         filename=scan.original_filename,
     )
+
+
+def _delete_scan_storage_files(storage_keys: list[str]) -> None:
+    """Remove stored files for a deleted scan. Best-effort: ignore missing, invalid, or external keys."""
+    storage = get_storage()
+    for key in storage_keys:
+        if not key or key.startswith(("http://", "https://")):
+            continue
+        try:
+            storage.delete(key)
+        except (StorageError, OSError):
+            pass
+
+
+@router.delete(
+    "/patient/scans/{scan_id}",
+    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
+)
+async def delete_patient_scan(
+    scan_id: UUID,
+    current_user: User = Depends(require_role(["patient"])),
+    db: AsyncSession = Depends(get_db),
+):
+    """Delete an uploaded X-ray scan owned by the authenticated patient.
+
+    Removes only the scan, its dependent AI analysis, review requests,
+    doctor assessments, and stored image/processed/local-heatmap files.
+    Generated reports, OCR results, cases, medical reports, and all
+    unrelated patient/doctor records are preserved.
+    """
+    scan = await _patient_scan_or_404(db, scan_id, current_user.id)
+
+    analysis_result = await db.execute(
+        select(AIAnalysis).where(AIAnalysis.scan_id == scan.id)
+    )
+    analysis = analysis_result.scalar_one_or_none()
+
+    storage_keys = [scan.storage_key]
+    if scan.processed_storage_key:
+        storage_keys.append(scan.processed_storage_key)
+    if analysis and analysis.heatmap_storage_key:
+        storage_keys.append(analysis.heatmap_storage_key)
+
+    await db.delete(scan)
+    await db.commit()
+    _delete_scan_storage_files(storage_keys)
+    return {"message": "Scan deleted successfully."}
 
 
 @router.get(

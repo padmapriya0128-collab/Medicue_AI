@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import Column, DateTime, String, Boolean, Text, ForeignKey, UUID, JSON, Integer, BigInteger, Float, UniqueConstraint
+from sqlalchemy import Column, Date, DateTime, String, Boolean, Text, ForeignKey, UUID, JSON, Integer, BigInteger, Float, UniqueConstraint, Time
 from sqlalchemy.orm import relationship
 
 from app.models.base import Base, TimestampMixin
@@ -26,6 +26,9 @@ class User(Base, TimestampMixin):
     )
     doctor_profile = relationship(
         "DoctorProfile", back_populates="user", uselist=False, cascade="all, delete-orphan"
+    )
+    schedules = relationship(
+        "DoctorSchedule", back_populates="doctor", cascade="all, delete-orphan"
     )
     sessions = relationship("Session", back_populates="user", cascade="all, delete-orphan")
     appointments = relationship("Appointment", back_populates="patient", foreign_keys="Appointment.patient_id", cascade="all, delete-orphan")
@@ -72,6 +75,61 @@ class DoctorProfile(Base, TimestampMixin):
     user = relationship("User", back_populates="doctor_profile")
 
 
+class DoctorSchedule(Base, TimestampMixin):
+    __tablename__ = "doctor_schedules"
+
+    id = Column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    doctor_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    day_of_week = Column(Integer, nullable=False)  # 0=Monday, 6=Sunday
+    start_time = Column(Time, nullable=False)
+    end_time = Column(Time, nullable=False)
+    slot_duration_minutes = Column(Integer, nullable=False, default=30)
+    break_start_time = Column(Time, nullable=True)
+    break_end_time = Column(Time, nullable=True)
+    allow_in_person = Column(Boolean, default=True, nullable=False)
+    allow_teleconsultation = Column(Boolean, default=True, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+
+    doctor = relationship("User", back_populates="schedules")
+
+
+class DoctorScheduleException(Base, TimestampMixin):
+    __tablename__ = "doctor_schedule_exceptions"
+
+    id = Column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    doctor_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    exception_date = Column(Date, nullable=False, index=True)
+    exception_type = Column(String(30), nullable=False)  # "unavailable" | "leave" | "special_availability"
+    start_time = Column(Time, nullable=True)
+    end_time = Column(Time, nullable=True)
+    slot_duration_minutes = Column(Integer, nullable=True)
+    break_start_time = Column(Time, nullable=True)
+    break_end_time = Column(Time, nullable=True)
+    allow_in_person = Column(Boolean, default=True, nullable=False)
+    allow_teleconsultation = Column(Boolean, default=True, nullable=False)
+    reason = Column(String(255), nullable=True)
+
+    doctor = relationship("User")
+
+
 class Session(Base, TimestampMixin):
     __tablename__ = "sessions"
 
@@ -116,10 +174,17 @@ class Appointment(Base, TimestampMixin):
     time_slot = Column(String(50), nullable=False)
     consultation_type = Column(String(20), nullable=False)  # "in_person" | "teleconsultation"
     reason_for_visit = Column(Text, nullable=True)
+    attached_scan_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("scans.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     status = Column(String(20), nullable=False, default="pending")  # "pending" | "confirmed" | "cancelled" | "rescheduled" | "completed"
 
     patient = relationship("User", foreign_keys=[patient_id])
     doctor = relationship("User", foreign_keys=[doctor_id])
+    attached_scan = relationship("Scan", foreign_keys=[attached_scan_id])
 
 
 class Case(Base, TimestampMixin):
@@ -283,12 +348,30 @@ class CommunityProgram(Base, TimestampMixin):
     organizer = Column(String(255), nullable=False)
     description = Column(Text, nullable=False)
     location = Column(String(255), nullable=False)
+    city = Column(String(100), nullable=True, index=True)
+    state = Column(String(100), nullable=True, index=True)
+    country = Column(String(100), nullable=True, default="India")
+    venue = Column(String(255), nullable=True)
+    timezone_name = Column(String(64), nullable=True, default="Asia/Kolkata")
+    delivery_mode = Column(String(20), nullable=True, default="offline")  # online | offline | hybrid
+    cost_status = Column(String(20), nullable=True, default="unspecified")  # free | paid | unspecified
+    cost_label = Column(String(100), nullable=True)
     starts_at = Column(DateTime(timezone=True), nullable=False, index=True)
     ends_at = Column(DateTime(timezone=True), nullable=False)
     registration_url = Column(String(500), nullable=True)
+    official_event_url = Column(String(500), nullable=True)
+    source_url = Column(String(500), nullable=True)
+    source_name = Column(String(255), nullable=True)
+    canonical_url = Column(String(500), nullable=True, index=True)
+    poster_url = Column(String(500), nullable=True)
+    trust_level = Column(String(30), nullable=True, default="public_organization")  # official_government | institution | public_organization | needs_verification
+    dedupe_key = Column(String(64), nullable=True, index=True)
+    published_at = Column(DateTime(timezone=True), nullable=True)
+    last_verified_at = Column(DateTime(timezone=True), nullable=True)
+    is_discovered = Column(Boolean, nullable=True, default=False)
     seats_total = Column(Integer, nullable=True)
     seats_available = Column(Integer, nullable=True)
-    status = Column(String(30), nullable=False, default="active", index=True)  # active | cancelled | inactive | completed
+    status = Column(String(30), nullable=False, default="active", index=True)  # active | upcoming | ongoing | completed | cancelled | inactive | needs_verification
     topics = Column(JSON, nullable=True)  # list of strings
     created_by_id = Column(
         UUID(as_uuid=True),
@@ -298,10 +381,111 @@ class CommunityProgram(Base, TimestampMixin):
     )
 
     created_by = relationship("User", foreign_keys=[created_by_id])
+    source_links = relationship(
+        "EventSourceLink",
+        back_populates="program",
+        cascade="all, delete-orphan",
+    )
 
     __table_args__ = (
         UniqueConstraint("title", "starts_at", name="uq_community_program_title_starts_at"),
     )
+
+
+class EventSource(Base, TimestampMixin):
+    __tablename__ = "event_sources"
+
+    id = Column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    name = Column(String(255), nullable=False, unique=True)
+    base_url = Column(String(500), nullable=False)
+    source_category = Column(String(100), nullable=False)
+    geographic_coverage = Column(String(100), nullable=False, default="All India")
+    source_type = Column(String(50), nullable=False)  # government | hospital | research_institution | medical_college | ngo | open_data
+    collection_method = Column(String(50), nullable=False)  # rss | atom | json_api | ics | sitemap | html | schema_org | pdf
+    allowed_domains = Column(JSON, nullable=False, default=list)
+    enabled = Column(Boolean, nullable=False, default=False, index=True)
+    trust_level = Column(String(30), nullable=False, default="public_organization")
+    robots_status = Column(String(50), nullable=False, default="unchecked")  # allowed | restricted | blocked | unchecked
+    usage_restrictions = Column(Text, nullable=True)
+    etag = Column(String(255), nullable=True)
+    last_modified = Column(String(255), nullable=True)
+    last_checked_at = Column(DateTime(timezone=True), nullable=True)
+    last_successful_at = Column(DateTime(timezone=True), nullable=True)
+    last_error = Column(Text, nullable=True)
+
+    source_links = relationship(
+        "EventSourceLink",
+        back_populates="source",
+        cascade="all, delete-orphan",
+    )
+    collection_runs = relationship(
+        "EventCollectionRun",
+        back_populates="source",
+        cascade="all, delete-orphan",
+    )
+
+
+class EventSourceLink(Base, TimestampMixin):
+    __tablename__ = "event_source_links"
+
+    id = Column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    program_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("community_programs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    source_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("event_sources.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    source_url = Column(String(500), nullable=False)
+    external_id = Column(String(255), nullable=True)
+    first_seen_at = Column(DateTime(timezone=True), nullable=False)
+    last_seen_at = Column(DateTime(timezone=True), nullable=False)
+
+    program = relationship("CommunityProgram", back_populates="source_links")
+    source = relationship("EventSource", back_populates="source_links")
+
+    __table_args__ = (
+        UniqueConstraint("program_id", "source_url", name="uq_event_source_link_program_url"),
+    )
+
+
+class EventCollectionRun(Base, TimestampMixin):
+    __tablename__ = "event_collection_runs"
+
+    id = Column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    source_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("event_sources.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    started_at = Column(DateTime(timezone=True), nullable=False)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+    status = Column(String(30), nullable=False)  # success | not_modified | failed | skipped
+    events_found = Column(Integer, nullable=False, default=0)
+    events_created = Column(Integer, nullable=False, default=0)
+    events_updated = Column(Integer, nullable=False, default=0)
+    events_skipped = Column(Integer, nullable=False, default=0)
+    error_message = Column(Text, nullable=True)
+
+    source = relationship("EventSource", back_populates="collection_runs")
 
 
 class CommunityRegistration(Base, TimestampMixin):

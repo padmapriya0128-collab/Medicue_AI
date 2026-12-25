@@ -16,13 +16,153 @@ import {
   EmptyState,
   Select,
   Spinner,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
 } from "@/components/ui";
 import { ROUTES } from "@/lib/navigation/routes";
 import {
   useComparePatientScans,
   usePatientScans,
 } from "@/lib/queries/usePatientRecords";
-import type { PatientScanRecord } from "@/types";
+import type { PathologyComparisonItem, PatientScanRecord } from "@/types";
+
+const COMPARISON_DISCLAIMER =
+  "AI-generated comparison for research and informational purposes only. Changes in model prediction scores do not establish clinical improvement, disease progression, or diagnosis. All findings must be reviewed by a qualified radiologist or healthcare professional.";
+
+function formatScore(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return "Unavailable";
+  }
+  return value.toFixed(4);
+}
+
+function formatDiff(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return "—";
+  }
+  const sign = value > 0 ? "+" : "";
+  return `${sign}${value.toFixed(4)}`;
+}
+
+function categoryBadgeVariant(
+  category: PathologyComparisonItem["category"],
+): "solid-primary" | "info" | "alert" | "neutral" {
+  switch (category) {
+    case "worsened":
+    case "new":
+      return "alert";
+    case "improved":
+    case "no_longer_detected":
+      return "solid-primary";
+    case "persistent":
+      return "info";
+    default:
+      return "neutral";
+  }
+}
+
+function categoryLabel(category: PathologyComparisonItem["category"]): string {
+  switch (category) {
+    case "improved":
+      return "Decreased score";
+    case "new":
+      return "Newly detected";
+    case "persistent":
+      return "Persistent";
+    case "worsened":
+      return "Increased score";
+    case "no_longer_detected":
+      return "No longer detected";
+    case "not_detected":
+      return "Below threshold";
+    default:
+      return "Unavailable";
+  }
+}
+
+interface FindingCategoryCardProps {
+  title: string;
+  description: string;
+  emptyText: string;
+  items: PathologyComparisonItem[];
+  badgeVariant: "solid-primary" | "info" | "alert" | "neutral";
+  deltaLabel: string;
+}
+
+function FindingCategoryCard({
+  title,
+  description,
+  emptyText,
+  items,
+  badgeVariant,
+  deltaLabel,
+}: FindingCategoryCardProps) {
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <CardTitle>{title}</CardTitle>
+            <CardDescription>{description}</CardDescription>
+          </div>
+          <Badge variant={items.length > 0 ? badgeVariant : "neutral"}>
+            {items.length}
+          </Badge>
+        </div>
+      </CardHeader>
+      <CardContent>
+        {items.length === 0 ? (
+          <p className="font-sans text-sm text-charcoal/70">{emptyText}</p>
+        ) : (
+          <div className="space-y-3">
+            {items.map((item) => (
+              <div
+                key={item.label}
+                className="rounded-md border border-navy-grey bg-ice-blue/40 p-3.5 space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-heading text-sm font-semibold text-charcoal">
+                    {item.label}
+                  </p>
+                  <Badge variant={badgeVariant}>
+                    {deltaLabel}: {formatDiff(item.scoreDifference)}
+                  </Badge>
+                </div>
+                <div className="grid grid-cols-3 gap-2 font-medical text-xs">
+                  <div>
+                    <span className="text-charcoal/65 block">Baseline</span>
+                    <span className="text-charcoal font-medium">
+                      {formatScore(item.baselineScore)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-charcoal/65 block">Follow-up</span>
+                    <span className="text-charcoal font-medium">
+                      {formatScore(item.followupScore)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-charcoal/65 block">Direction</span>
+                    <span className="text-charcoal font-medium capitalize">
+                      {item.direction}
+                    </span>
+                  </div>
+                </div>
+                <p className="font-sans text-xs text-charcoal/80 leading-relaxed">
+                  {item.explanation}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
 
 interface LocalPreviewSlot {
   file: File;
@@ -456,28 +596,43 @@ function CompareScansContent() {
         />
       </div>
 
-      {/* Historical Findings & Comparison Metadata */}
+      {/* Comparison Overview, Categories & Complete 18-Pathology Table */}
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <CardTitle>Comparison Metadata &amp; Historical Findings</CardTitle>
+              <CardTitle>Comparison Overview</CardTitle>
               <CardDescription>
-                Structured comparison notes returned by the backend.
+                Structured 18-pathology follow-up comparison using stored model
+                scores.
               </CardDescription>
             </div>
-            {comparison?.timeSpanLabel && (
-              <Badge variant="info">
-                Interval: {comparison.timeSpanLabel}
-              </Badge>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {comparison?.comparisonStatus && (
+                <Badge
+                  variant={
+                    comparison.comparisonStatus === "complete"
+                      ? "solid-primary"
+                      : comparison.comparisonStatus === "partial"
+                        ? "info"
+                        : "alert"
+                  }
+                >
+                  Status: {comparison.comparisonStatus.replace(/_/g, " ")}
+                </Badge>
+              )}
+              {comparison?.timeSpanLabel && (
+                <Badge variant="info">
+                  Interval: {comparison.timeSpanLabel}
+                </Badge>
+              )}
+            </div>
           </div>
         </CardHeader>
 
         <CardContent className="space-y-4">
-          <Alert variant="alert" title="Clinical Guidance">
-            Side-by-side AI comparison notes support understanding of scan
-            changes and must be confirmed by a qualified clinician.
+          <Alert variant="alert" title="Medical Safety Disclaimer">
+            {comparison?.disclaimer ?? COMPARISON_DISCLAIMER}
           </Alert>
 
           {isComparing ? (
@@ -505,6 +660,48 @@ function CompareScansContent() {
             </Alert>
           ) : comparison ? (
             <div className="space-y-4">
+              <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 rounded-md border border-navy-grey bg-ice-blue/40 p-4 font-medical text-xs">
+                <div>
+                  <dt className="text-charcoal/65 uppercase">
+                    Baseline ({comparison.previousScan.dateLabel ?? "Upload date"})
+                  </dt>
+                  <dd className="text-charcoal font-medium mt-0.5">
+                    {comparison.previousScan.examinationDate ??
+                      comparison.previousScan.uploadedAt}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-charcoal/65 uppercase">
+                    Follow-up ({comparison.currentScan.dateLabel ?? "Upload date"})
+                  </dt>
+                  <dd className="text-charcoal font-medium mt-0.5">
+                    {comparison.currentScan.examinationDate ??
+                      comparison.currentScan.uploadedAt}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-charcoal/65 uppercase">Model</dt>
+                  <dd className="text-charcoal font-medium mt-0.5 truncate">
+                    {comparison.modelIdentifier
+                      ? `${comparison.modelIdentifier}${comparison.modelVersion ? ` (${comparison.modelVersion})` : ""}`
+                      : "Unavailable / mismatch"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-charcoal/65 uppercase">Thresholds</dt>
+                  <dd className="text-charcoal font-medium mt-0.5">
+                    Detect ≥ {(comparison.detectionThreshold ?? 0.5).toFixed(2)} ·
+                    Change ≥ {(comparison.meaningfulChangeThreshold ?? 0.05).toFixed(2)}
+                  </dd>
+                </div>
+              </dl>
+
+              {comparison.statusMessage && (
+                <p className="font-sans text-xs text-charcoal/75">
+                  {comparison.statusMessage}
+                </p>
+              )}
+
               {comparison.comparisonSummary && (
                 <div className="rounded-md border border-navy-grey bg-ice-blue/50 p-4">
                   <p className="font-medical text-xs uppercase text-medical-blue mb-1">
@@ -516,23 +713,32 @@ function CompareScansContent() {
                 </div>
               )}
 
-              {comparison.historicalFindings.length > 0 ? (
-                <ul className="list-disc pl-5 space-y-1.5 font-sans text-sm text-charcoal">
+              {comparison.imageComparison && (
+                <div className="rounded-md border border-navy-grey bg-clinical-white p-3.5">
+                  <p className="font-medical text-xs uppercase text-charcoal/70 mb-1">
+                    Image Comparison Status:{" "}
+                    {comparison.imageComparison.performed
+                      ? "Performed"
+                      : "AI prediction scores only"}
+                  </p>
+                  <p className="font-sans text-xs text-charcoal/80 leading-relaxed">
+                    {comparison.imageComparison.reason}
+                  </p>
+                </div>
+              )}
+
+              {comparison.historicalFindings.length > 0 && (
+                <ul className="list-disc pl-5 space-y-1.5 font-sans text-xs text-charcoal/80">
                   {comparison.historicalFindings.map((finding, idx) => (
                     <li key={idx}>{finding}</li>
                   ))}
                 </ul>
-              ) : (
-                <p className="font-sans text-sm text-charcoal/75">
-                  No historical findings recorded for this scan pair.
-                </p>
               )}
             </div>
           ) : (
             <EmptyState
               title="No Comparison Data Loaded Yet"
-              description="Once at least two scans are stored in the backend, selecting a Baseline and Follow-up scan will load historical findings and interval metadata here."
-              backendNote="TODO(backend): Connect GET /patient/scans and GET /patient/scans/compare in Phase 12"
+              description="Select a Baseline and a Follow-up scan to load all 18 pathology scores, categorized changes, and interval metadata."
               action={
                 <Link href={ROUTES.patient.uploadXray}>
                   <Button variant="primary">Upload X-Ray Scan</Button>
@@ -542,6 +748,108 @@ function CompareScansContent() {
           )}
         </CardContent>
       </Card>
+
+      {comparison &&
+        (comparison.comparisonStatus === "complete" ||
+          comparison.comparisonStatus === "partial") && (
+          <>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <FindingCategoryCard
+                title="Improved Findings"
+                description="Baseline-detected findings with a meaningful decrease in model score (not confirmed clinical recovery)."
+                emptyText="No baseline-detected findings had a meaningful decrease in model score."
+                items={comparison.improvedFindings}
+                badgeVariant="solid-primary"
+                deltaLabel="Score reduction"
+              />
+
+              <FindingCategoryCard
+                title="Newly Detected Findings"
+                description="Findings moving from below to at/above the detection threshold (does not confirm a new disease)."
+                emptyText="No findings crossed above the detection threshold in the follow-up scan."
+                items={comparison.newFindings}
+                badgeVariant="alert"
+                deltaLabel="Score increase"
+              />
+
+              <FindingCategoryCard
+                title="Persistent Findings"
+                description="Findings detected in both scans, showing direction of model score change."
+                emptyText="No findings were detected in both scans."
+                items={comparison.persistentFindings}
+                badgeVariant="info"
+                deltaLabel="Score change"
+              />
+
+              <FindingCategoryCard
+                title="Potentially Worsened Findings"
+                description="Findings detected in both scans with a meaningful increase in model score (not confirmed disease progression)."
+                emptyText="No persistent findings had a meaningful increase in model score."
+                items={comparison.worsenedFindings}
+                badgeVariant="alert"
+                deltaLabel="Score increase"
+              />
+            </div>
+
+            {comparison.noLongerDetectedFindings.length > 0 && (
+              <FindingCategoryCard
+                title="No Longer Detected by the Model"
+                description="Findings above the detection threshold in the baseline scan that fell below threshold in follow-up (not medically resolved)."
+                emptyText="No findings dropped below the detection threshold."
+                items={comparison.noLongerDetectedFindings}
+                badgeVariant="solid-primary"
+                deltaLabel="Score change"
+              />
+            )}
+          </>
+        )}
+
+      {comparison && comparison.allPathologies.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Complete 18-Pathology Comparison</CardTitle>
+            <CardDescription>
+              Side-by-side stored model prediction scores for all 18
+              TorchXRayVision labels. Missing or invalid scores are never
+              treated as zero.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Pathology</TableHead>
+                  <TableHead>Baseline Score</TableHead>
+                  <TableHead>Follow-up Score</TableHead>
+                  <TableHead>Difference (F − B)</TableHead>
+                  <TableHead>Status</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {comparison.allPathologies.map((row) => (
+                  <TableRow key={row.label}>
+                    <TableCell className="font-medium">{row.label}</TableCell>
+                    <TableCell className="font-medical text-xs">
+                      {formatScore(row.baselineScore)}
+                    </TableCell>
+                    <TableCell className="font-medical text-xs">
+                      {formatScore(row.followupScore)}
+                    </TableCell>
+                    <TableCell className="font-medical text-xs">
+                      {formatDiff(row.scoreDifference)}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={categoryBadgeVariant(row.category)}>
+                        {categoryLabel(row.category)}
+                      </Badge>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

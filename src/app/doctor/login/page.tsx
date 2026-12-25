@@ -8,8 +8,6 @@ import { useForm } from "react-hook-form";
 import { DoctorAuthLayout } from "@/components/doctor";
 import { PasswordField } from "@/components/patient";
 import { Alert, Button, Input } from "@/components/ui";
-import { API_BASE_URL } from "@/lib/api/client";
-import { saveDoctorSession } from "@/lib/auth/doctorSession";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useDoctorLogin } from "@/lib/queries/useDoctorAuth";
 import {
@@ -24,8 +22,6 @@ export default function DoctorLoginPage() {
   const {
     register,
     handleSubmit,
-    getValues,
-    trigger,
     formState: { errors },
   } = useForm<DoctorLoginInput>({
     resolver: zodResolver(doctorLoginSchema),
@@ -39,20 +35,8 @@ export default function DoctorLoginPage() {
     loginMutation.reset();
     loginMutation.mutate(values, {
       onSuccess: () => {
-        saveDoctorSession(values.email);
         router.push(ROUTES.doctor.dashboard);
       },
-    });
-  };
-
-  const handleTestInvalidCredentials = async () => {
-    const isValid = await trigger();
-    if (!isValid) return;
-
-    loginMutation.reset();
-    loginMutation.mutate({
-      ...getValues(),
-      simulateInvalidCredentials: true,
     });
   };
 
@@ -127,7 +111,7 @@ export default function DoctorLoginPage() {
         )}
 
         {loginMutation.isSuccess && (
-          <Alert variant="info" title="Credentials Validated">
+          <Alert variant="info" title="Sign In Successful">
             {loginMutation.data.message}
           </Alert>
         )}
@@ -142,26 +126,6 @@ export default function DoctorLoginPage() {
         >
           Sign In to Doctor Portal
         </Button>
-
-        {!API_BASE_URL && (
-          <div className="pt-2 border-t border-navy-grey space-y-2">
-            <p className="font-medical text-[11px] text-charcoal/70">
-              TODO(backend): Backend authentication connects with Saniya. You
-              can test invalid credential handling below after entering valid
-              format inputs.
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              fullWidth
-              disabled={loginMutation.isPending}
-              onClick={handleTestInvalidCredentials}
-            >
-              Test Incorrect Credentials Error
-            </Button>
-          </div>
-        )}
       </form>
     </DoctorAuthLayout>
   );

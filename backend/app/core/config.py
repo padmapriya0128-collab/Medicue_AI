@@ -1,6 +1,6 @@
-from pydantic_settings import BaseSettings
 from typing import List
 from pydantic import field_validator
+from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
@@ -35,12 +35,14 @@ class Settings(BaseSettings):
     AI_CLASS_LABELS: str = ""  # comma-separated
     AI_INPUT_SIZE: int = 224
     AI_TARGET_LAYER: str = ""
-    # Hosted chest X-ray model (Hugging Face Space)
+    # Hosted chest X-ray model (generic inference endpoint)
     HOSTED_CHEST_MODEL_ENABLED: bool = False
-    HOSTED_CHEST_MODEL_URL: str = "https://samer17-chest-xray-classifier-demo.hf.space"
-    HOSTED_CHEST_MODEL_ENDPOINT: str = "/predict"
-    HOSTED_CHEST_MODEL_TIMEOUT_SECONDS: float = 60.0
-    HF_TOKEN: str = ""
+    HOSTED_CHEST_MODEL_URL: str = ""
+    HOSTED_CHEST_MODEL_API_KEY: str = ""
+    HOSTED_CHEST_MODEL_TIMEOUT_SECONDS: float = 180.0
+    # Follow-up comparison thresholds (TorchXRayVision calibrated sigmoid probabilities in [0, 1])
+    COMPARISON_DETECTION_THRESHOLD: float = 0.5
+    COMPARISON_MEANINGFUL_CHANGE_THRESHOLD: float = 0.05
     # Knowledge base / RAG
     KNOWLEDGE_INGESTION_TOKEN: str = ""
     RAG_CHUNK_SIZE: int = 1200

@@ -161,7 +161,7 @@ async def get_patient_review_request(
 
 @router.get(
     "/patient/scans/{scan_id}/review-request",
-    response_model=DoctorReviewRequestResponse,
+    response_model=Optional[DoctorReviewRequestResponse],
     responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
 )
 async def get_scan_review_request(
@@ -169,7 +169,19 @@ async def get_scan_review_request(
     current_user: User = Depends(require_role(["patient"])),
     db: AsyncSession = Depends(get_db),
 ):
-    """Retrieve the latest doctor review request for a patient's scan."""
+    """Retrieve the latest doctor review request for a patient's scan, or null if none exists."""
+    scan_result = await db.execute(
+        select(Scan.id).where(
+            Scan.id == scan_id,
+            Scan.patient_id == current_user.id,
+        )
+    )
+    if scan_result.scalar_one_or_none() is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Scan not found.",
+        )
+
     result = await db.execute(
         select(DoctorReviewRequest)
         .where(
@@ -181,10 +193,7 @@ async def get_scan_review_request(
     )
     request = result.scalar_one_or_none()
     if not request:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No doctor review request for this scan.",
-        )
+        return None
     return _request_to_response(request)
 
 

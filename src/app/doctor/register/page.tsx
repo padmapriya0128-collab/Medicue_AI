@@ -38,7 +38,11 @@ export default function DoctorRegisterPage() {
 
   const onSubmit = (values: DoctorRegisterInput) => {
     registerMutation.reset();
-    registerMutation.mutate(values);
+    registerMutation.mutate(values, {
+      onSuccess: () => {
+        router.push(ROUTES.doctor.login);
+      },
+    });
   };
 
   return (

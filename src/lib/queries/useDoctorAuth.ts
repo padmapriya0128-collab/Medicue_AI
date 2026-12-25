@@ -1,99 +1,73 @@
 "use client";
 
-import { useMutation } from "@tanstack/react-query";
-import { API_BASE_URL, ApiClientError, apiFetch } from "@/lib/api/client";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { ApiClientError, apiFetch } from "@/lib/api/client";
+import { queryKeys } from "./queryKeys";
 import type {
   DoctorForgotPasswordInput,
   DoctorLoginInput,
   DoctorRegisterInput,
 } from "@/lib/schemas/doctor";
 
-export interface DoctorAuthResult {
-  status: "ready-for-backend" | "authenticated";
+export interface AuthResponse {
+  status: string;
   message: string;
 }
 
-export interface DoctorLoginPayload extends DoctorLoginInput {
-  simulateInvalidCredentials?: boolean;
+/**
+ * Verifies the doctor session by calling GET /doctor/auth/me.
+ * Returns null when unauthenticated (401/403).
+ */
+export function useDoctorVerifySession() {
+  return useQuery<AuthResponse, ApiClientError>({
+    queryKey: queryKeys.doctor.all,
+    queryFn: async () => {
+      return apiFetch<AuthResponse>("/doctor/auth/me");
+    },
+    retry: false,
+    staleTime: 0,
+  });
 }
 
-/**
- * Doctor authentication TanStack Query mutations.
- * TODO(backend): Coordinate /doctor/auth/* endpoints with Saniya.
- */
 export function useDoctorLogin() {
-  return useMutation<DoctorAuthResult, ApiClientError, DoctorLoginPayload>({
-    mutationFn: async ({ simulateInvalidCredentials, ...credentials }) => {
-      if (simulateInvalidCredentials) {
-        await new Promise((resolve) => setTimeout(resolve, 350));
-        throw new ApiClientError(
-          "Incorrect doctor credentials. Please verify your email and password.",
-          401,
-        );
-      }
-
-      if (API_BASE_URL) {
-        return apiFetch<DoctorAuthResult>("/doctor/auth/login", {
-          method: "POST",
-          body: JSON.stringify(credentials),
-        });
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, 350));
-      return {
-        status: "ready-for-backend",
-        message:
-          "Doctor credentials validated. Redirecting to Doctor Dashboard (backend authentication pending).",
-      };
+  return useMutation<AuthResponse, ApiClientError, DoctorLoginInput>({
+    mutationFn: async (credentials) => {
+      return apiFetch<AuthResponse>("/doctor/auth/login", {
+        method: "POST",
+        body: JSON.stringify(credentials),
+      });
     },
   });
 }
 
 export function useDoctorRegister() {
-  return useMutation<DoctorAuthResult, ApiClientError, DoctorRegisterInput>({
+  return useMutation<AuthResponse, ApiClientError, DoctorRegisterInput>({
     mutationFn: async (values) => {
-      if (API_BASE_URL) {
-        return apiFetch<DoctorAuthResult>("/doctor/auth/register", {
-          method: "POST",
-          body: JSON.stringify({
-            fullName: values.fullName,
-            email: values.email,
-            specialty: values.specialty,
-            registrationNumber: values.registrationNumber,
-            password: values.password,
-          }),
-        });
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, 350));
-      return {
-        status: "ready-for-backend",
-        message:
-          "Doctor registration validated. Account creation will connect to Saniya's backend (TODO(backend)).",
-      };
+      return apiFetch<AuthResponse>("/doctor/auth/register", {
+        method: "POST",
+        body: JSON.stringify({
+          fullName: values.fullName,
+          email: values.email,
+          specialty: values.specialty,
+          registrationNumber: values.registrationNumber,
+          password: values.password,
+        }),
+      });
     },
   });
 }
 
 export function useDoctorForgotPassword() {
   return useMutation<
-    DoctorAuthResult,
+    AuthResponse,
     ApiClientError,
     DoctorForgotPasswordInput
   >({
     mutationFn: async (values) => {
-      if (API_BASE_URL) {
-        return apiFetch<DoctorAuthResult>("/doctor/auth/forgot-password", {
-          method: "POST",
-          body: JSON.stringify(values),
-        });
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, 350));
-      return {
-        status: "ready-for-backend",
-        message: `Password reset request validated for ${values.email}. Delivery connects to Saniya's backend (TODO(backend)).`,
-      };
+      return apiFetch<AuthResponse>("/doctor/auth/forgot-password", {
+        method: "POST",
+        body: JSON.stringify(values),
+      });
     },
   });
 }

@@ -11,13 +11,18 @@ import {
   Button,
   Card,
   CardContent,
+  ChatMarkdown,
   Icon,
   Input,
   Select,
+  Spinner,
 } from "@/components/ui";
 import { ROUTES } from "@/lib/navigation/routes";
 import {
+  useCreateDoctorConversation,
   useDoctorCases,
+  useDoctorConversationDetail,
+  useDoctorConversations,
   useSendDoctorAiMessage,
 } from "@/lib/queries/useDoctorPortal";
 import {
@@ -46,11 +51,21 @@ const INITIAL_DOCTOR_MESSAGES: AiChatMessage[] = [
 
 export default function DoctorAiAssistantPage() {
   const { data: cases = [] } = useDoctorCases();
+  const { data: conversations = [] } = useDoctorConversations();
+  const createConversationMutation = useCreateDoctorConversation();
   const chatMutation = useSendDoctorAiMessage();
-  const [messages, setMessages] = useState<AiChatMessage[]>(
-    INITIAL_DOCTOR_MESSAGES,
-  );
+
+  const [activeConversationId, setActiveConversationId] = useState("");
   const [selectedCaseId, setSelectedCaseId] = useState("");
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [optimisticMessages, setOptimisticMessages] = useState<AiChatMessage[]>(
+    [],
+  );
+
+  const {
+    data: conversationDetail,
+    isLoading: isLoadingConversation,
+  } = useDoctorConversationDetail(activeConversationId);
 
   const {
     register,
@@ -74,38 +89,101 @@ export default function DoctorAiAssistantPage() {
     [cases],
   );
 
-  const sendMessage = (text: string) => {
+  const conversationOptions = useMemo(
+    () =>
+      conversations.map((conv) => ({
+        value: conv.id,
+        label: `${conv.title} (${conv.messageCount} msgs)`,
+      })),
+    [conversations],
+  );
+
+  const renderedMessages: AiChatMessage[] = useMemo(() => {
+    const persisted: AiChatMessage[] = (
+      conversationDetail?.messages ?? []
+    ).map((m) => ({
+      id: m.id,
+      sender: m.role === "user" ? "patient" : "assistant",
+      content: m.content ?? "",
+      timestamp: m.createdAt,
+    }));
+    if (persisted.length === 0 && optimisticMessages.length === 0) {
+      return INITIAL_DOCTOR_MESSAGES;
+    }
+    return [...persisted, ...optimisticMessages];
+  }, [conversationDetail, optimisticMessages]);
+
+  const isBusy =
+    createConversationMutation.isPending || chatMutation.isPending;
+
+  const sendMessage = async (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed || chatMutation.isPending) return;
+    if (!trimmed || isBusy) return;
 
-    const timestamp = new Date().toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `doctor-${prev.length + 1}`,
-        sender: "patient",
-        content: trimmed,
-        timestamp,
-      },
-    ]);
+    setLocalError(null);
     reset({ message: "", scanId: selectedCaseId });
 
-    chatMutation.mutate(
-      { message: trimmed, caseId: selectedCaseId || undefined },
+    let conversationId = activeConversationId;
+    if (!conversationId) {
+      try {
+        const created = await createConversationMutation.mutateAsync({
+          title: trimmed.slice(0, 60),
+        });
+        conversationId = created.id;
+        setActiveConversationId(created.id);
+      } catch (err) {
+        setLocalError(
+          err instanceof Error
+            ? err.message
+            : "Unable to create a new conversation. Please try again.",
+        );
+        return;
+      }
+    }
+
+    const tempId = "doctor-pending";
+    setOptimisticMessages((prev) => [
+      ...prev,
       {
-        onSuccess: (reply) => {
-          setMessages((prev) => [...prev, reply.assistantMessage]);
+        id: `${tempId}-${prev.length + 1}`,
+        sender: "patient",
+        content: trimmed,
+        timestamp: new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+      },
+    ]);
+
+    chatMutation.mutate(
+      {
+        conversationId,
+        message: trimmed,
+        caseId: selectedCaseId || undefined,
+      },
+      {
+        onSuccess: () => {
+          setOptimisticMessages([]);
+        },
+        onError: (err) => {
+          setOptimisticMessages([]);
+          setLocalError(err.message);
         },
       },
     );
   };
 
   const onSubmit = (values: AiAssistantMessageValues) => {
-    sendMessage(values.message);
+    void sendMessage(values.message);
+  };
+
+  const handleNewConversation = () => {
+    if (isBusy) return;
+    setActiveConversationId("");
+    setOptimisticMessages([]);
+    setLocalError(null);
+    chatMutation.reset();
+    createConversationMutation.reset();
   };
 
   return (
@@ -138,7 +216,24 @@ export default function DoctorAiAssistantPage() {
           </p>
         </div>
 
-        <div className="w-full lg:w-72">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full lg:w-auto lg:min-w-[28rem]">
+          <Select
+            label="Conversation History"
+            placeholder={
+              conversationOptions.length > 0
+                ? "New conversation"
+                : "Start a new chat"
+            }
+            disabled={isBusy}
+            options={conversationOptions}
+            value={activeConversationId}
+            onChange={(e) => {
+              setActiveConversationId(e.target.value);
+              setOptimisticMessages([]);
+              setLocalError(null);
+            }}
+          />
+
           <Select
             label="Case Context (Optional)"
             placeholder={
@@ -146,7 +241,7 @@ export default function DoctorAiAssistantPage() {
                 ? "Attach a patient case"
                 : "No backend cases loaded"
             }
-            disabled={caseOptions.length === 0 || chatMutation.isPending}
+            disabled={caseOptions.length === 0 || isBusy}
             options={caseOptions}
             value={selectedCaseId}
             onChange={(e) => setSelectedCaseId(e.target.value)}
@@ -161,9 +256,10 @@ export default function DoctorAiAssistantPage() {
               Clinical Decision Support Chat
             </p>
             <p className="font-medical text-[11px] text-ice-blue">
-              {selectedCaseId
-                ? `Case Context: #${selectedCaseId}`
-                : "Doctor Companion · TODO(backend)"}
+              {activeConversationId
+                ? `Conversation: ${activeConversationId.slice(0, 8)}`
+                : "New conversation"}
+              {selectedCaseId ? ` · Case Context: #${selectedCaseId.slice(0, 8)}` : ""}
             </p>
           </div>
 
@@ -171,14 +267,11 @@ export default function DoctorAiAssistantPage() {
             type="button"
             variant="secondary"
             size="sm"
-            disabled={chatMutation.isPending}
-            onClick={() => {
-              setMessages(INITIAL_DOCTOR_MESSAGES);
-              chatMutation.reset();
-            }}
+            disabled={isBusy}
+            onClick={handleNewConversation}
           >
-            <Icon name="trash" size={14} />
-            <span>Clear Chat</span>
+            <Icon name="refresh" size={14} />
+            <span>New Chat</span>
           </Button>
         </div>
 
@@ -187,37 +280,52 @@ export default function DoctorAiAssistantPage() {
             aria-live="polite"
             className="p-5 space-y-4 max-h-[28rem] overflow-y-auto bg-clinical-white"
           >
-            {messages.map((msg) => {
-              const isDoctor = msg.sender === "patient";
-              return (
-                <div
-                  key={msg.id}
-                  className={`flex flex-col ${
-                    isDoctor ? "items-end" : "items-start"
-                  }`}
-                >
+            {isLoadingConversation && activeConversationId ? (
+              <div className="py-8 flex items-center justify-center gap-2 text-medical-blue">
+                <Spinner size="sm" label="Loading conversation history" />
+                <span className="font-sans text-xs text-charcoal">
+                  Loading conversation history...
+                </span>
+              </div>
+            ) : (
+              renderedMessages.map((msg) => {
+                const isDoctor = msg.sender === "patient";
+                return (
                   <div
-                    className={`max-w-xl rounded-lg px-4 py-3 text-sm font-sans leading-relaxed ${
-                      isDoctor
-                        ? "bg-medical-blue text-clinical-white"
-                        : "bg-ice-blue text-charcoal border border-navy-grey"
+                    key={msg.id}
+                    className={`flex flex-col ${
+                      isDoctor ? "items-end" : "items-start"
                     }`}
                   >
-                    {!isDoctor && (
-                      <p className="font-medical text-[11px] font-medium uppercase text-medical-blue mb-1">
-                        MediCue Clinical Assistant
-                      </p>
-                    )}
-                    <p>{msg.content}</p>
+                    <div
+                      className={`max-w-2xl rounded-lg px-4 py-3 text-sm font-sans leading-relaxed ${
+                        isDoctor
+                          ? "bg-medical-blue text-clinical-white"
+                          : "bg-ice-blue text-charcoal border border-navy-grey w-full sm:w-auto"
+                      }`}
+                    >
+                      {!isDoctor && (
+                        <p className="font-medical text-[11px] font-medium uppercase text-medical-blue mb-2">
+                          MediCue Clinical Assistant
+                        </p>
+                      )}
+                      {isDoctor ? (
+                        <p className="whitespace-pre-wrap break-words">
+                          {msg.content}
+                        </p>
+                      ) : (
+                        <ChatMarkdown content={msg.content} />
+                      )}
+                    </div>
+                    <span className="font-medical text-[10px] text-charcoal/60 mt-1 px-1">
+                      {msg.timestamp}
+                    </span>
                   </div>
-                  <span className="font-medical text-[10px] text-charcoal/60 mt-1 px-1">
-                    {msg.timestamp}
-                  </span>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
 
-            {chatMutation.isPending && (
+            {isBusy && (
               <div className="flex items-start">
                 <div className="rounded-lg px-4 py-3 bg-ice-blue border border-navy-grey text-xs font-medical text-charcoal/80">
                   Clinical Assistant is organizing a response...
@@ -238,8 +346,8 @@ export default function DoctorAiAssistantPage() {
               <button
                 key={prompt}
                 type="button"
-                disabled={chatMutation.isPending}
-                onClick={() => sendMessage(prompt)}
+                disabled={isBusy}
+                onClick={() => void sendMessage(prompt)}
                 className="px-3 py-1.5 rounded-md border border-navy-grey bg-ice-blue/60 text-xs font-sans text-charcoal hover:bg-ice-blue hover:border-medical-blue active:bg-navy-grey/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-medical-blue disabled:opacity-50 cursor-pointer transition-colors duration-150"
               >
                 {prompt}
@@ -256,7 +364,7 @@ export default function DoctorAiAssistantPage() {
               <Input
                 aria-label="Ask Doctor AI Assistant"
                 placeholder="Ask about preliminary findings or note organization..."
-                disabled={chatMutation.isPending}
+                disabled={isBusy}
                 error={errors.message?.message}
                 {...register("message")}
               />
@@ -266,7 +374,7 @@ export default function DoctorAiAssistantPage() {
               type="submit"
               variant="primary"
               size="md"
-              isLoading={chatMutation.isPending}
+              isLoading={isBusy}
               loadingText="Sending..."
               className="sm:w-28"
             >
@@ -275,10 +383,10 @@ export default function DoctorAiAssistantPage() {
             </Button>
           </form>
 
-          {chatMutation.isError && (
+          {(localError || chatMutation.isError) && (
             <div className="px-4 pb-4">
               <Alert variant="alert" title="Unable to Send Message">
-                {chatMutation.error.message}
+                {localError || chatMutation.error?.message}
               </Alert>
             </div>
           )}

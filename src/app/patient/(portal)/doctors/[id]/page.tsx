@@ -14,15 +14,34 @@ import {
   CardHeader,
   CardTitle,
   EmptyState,
+  Input,
+  Select,
   Spinner,
 } from "@/components/ui";
 import { ROUTES } from "@/lib/navigation/routes";
-import { usePatientDoctorProfile } from "@/lib/queries/usePatientHealthcare";
+import {
+  useDoctorAvailability,
+  usePatientDoctorProfile,
+} from "@/lib/queries/usePatientHealthcare";
+import { CONSULTATION_TYPE_OPTIONS } from "@/lib/schemas/healthcareCommunity";
+
+function getTodayLocalDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
 
 function DoctorProfileContent() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const doctorId = params?.id ?? "";
+  const todayLocal = React.useMemo(() => getTodayLocalDate(), []);
+  const [selectedDate, setSelectedDate] = useState(todayLocal);
+  const [consultationType, setConsultationType] = useState<
+    "in_person" | "teleconsultation"
+  >("in_person");
   const [selectedSlot, setSelectedSlot] = useState("");
 
   const {
@@ -32,6 +51,28 @@ function DoctorProfileContent() {
     error,
     refetch,
   } = usePatientDoctorProfile(doctorId);
+
+  const isPastDate = Boolean(selectedDate && selectedDate < todayLocal);
+  const {
+    data: availability,
+    isLoading: isLoadingAvailability,
+    isFetching: isFetchingAvailability,
+    isError: isAvailabilityError,
+    refetch: refetchAvailability,
+  } = useDoctorAvailability(
+    doctorId,
+    isPastDate ? "" : selectedDate,
+    consultationType,
+  );
+
+  const liveSlots = availability?.slots ?? [];
+  const hasNoSchedule =
+    Boolean(selectedDate) &&
+    !isPastDate &&
+    !isLoadingAvailability &&
+    !isFetchingAvailability &&
+    !isAvailabilityError &&
+    availability?.hasSchedule === false;
 
   return (
     <div className="space-y-6">
@@ -78,8 +119,7 @@ function DoctorProfileContent() {
           <CardContent>
             <EmptyState
               title="No Doctor Profile Data Returned"
-              description="Specialist qualifications, clinical experience, location, and live appointment slots will appear here once connected to Saniya's backend."
-              backendNote="TODO(backend): Connect GET /patient/doctors/:id via TanStack Query in Phase 12"
+              description="The requested specialist profile could not be retrieved. It may no longer be available."
               action={
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <Link href={ROUTES.patient.findDoctors}>
@@ -167,9 +207,68 @@ function DoctorProfileContent() {
             </CardHeader>
 
             <CardContent className="space-y-4">
-              {doctor.availableSlots.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="Preferred Date"
+                  type="date"
+                  min={todayLocal}
+                  value={selectedDate}
+                  onChange={(e) => {
+                    setSelectedDate(e.target.value);
+                    setSelectedSlot("");
+                  }}
+                />
+                <Select
+                  label="Consultation Type"
+                  options={CONSULTATION_TYPE_OPTIONS}
+                  value={consultationType}
+                  onChange={(e) => {
+                    setConsultationType(
+                      e.target.value === "teleconsultation"
+                        ? "teleconsultation"
+                        : "in_person",
+                    );
+                    setSelectedSlot("");
+                  }}
+                />
+              </div>
+
+              {isPastDate ? (
+                <Alert variant="alert" title="Invalid Date">
+                  Please select today or a future date to check availability.
+                </Alert>
+              ) : isLoadingAvailability || isFetchingAvailability ? (
+                <div className="py-4 flex items-center gap-2 text-medical-blue">
+                  <Spinner size="sm" label="Checking available time slots" />
+                  <span className="font-sans text-xs text-charcoal">
+                    Checking available time slots...
+                  </span>
+                </div>
+              ) : isAvailabilityError ? (
+                <Alert
+                  variant="alert"
+                  title="Unable to Load Availability"
+                  action={
+                    <Button
+                      type="button"
+                      variant="danger"
+                      size="sm"
+                      onClick={() => refetchAvailability()}
+                    >
+                      Retry
+                    </Button>
+                  }
+                >
+                  Unable to load availability. Please try again.
+                </Alert>
+              ) : hasNoSchedule ? (
+                <Alert variant="info" title="No Schedule Configured">
+                  {availability?.message ??
+                    "This doctor has not configured an availability schedule yet. Please check back later."}
+                </Alert>
+              ) : liveSlots.length > 0 ? (
                 <div className="grid grid-cols-2 gap-2">
-                  {doctor.availableSlots.map((slot) => {
+                  {liveSlots.map((slot) => {
                     const isSelected = selectedSlot === slot;
                     return (
                       <button
@@ -189,7 +288,7 @@ function DoctorProfileContent() {
                 </div>
               ) : (
                 <p className="font-sans text-sm text-charcoal/75">
-                  No open time slots published for this specialist right now.
+                  No available slots for this date. Please select another date.
                 </p>
               )}
 
@@ -211,11 +310,14 @@ function DoctorProfileContent() {
                   size="lg"
                   fullWidth
                   onClick={() => {
+                    const dateParam = selectedDate
+                      ? `&date=${encodeURIComponent(selectedDate)}`
+                      : "";
                     const slotParam = selectedSlot
                       ? `&slot=${encodeURIComponent(selectedSlot)}`
                       : "";
                     router.push(
-                      `${ROUTES.patient.appointmentsForDoctor(doctor.id)}${slotParam}`,
+                      `${ROUTES.patient.appointmentsForDoctor(doctor.id)}${dateParam}${slotParam}`,
                     );
                   }}
                 >

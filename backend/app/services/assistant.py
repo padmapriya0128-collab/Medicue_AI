@@ -4,7 +4,8 @@ from app.ai.llm import LLMUnavailableError
 from app.ai.prompt import (
     EMERGENCY_GUIDANCE,
     INSUFFICIENT_EVIDENCE_MESSAGE,
-    build_rag_messages,
+    build_assistant_messages,
+    classify_question,
     is_emergency_question,
 )
 from app.core.config import settings
@@ -49,12 +50,20 @@ async def process_message(
             citations=[],
         )
     else:
-        passages = await retrieve_passages(
-            db, question, settings.RAG_MAX_CHUNKS
-        )
-        citations = [_citation(passage) for passage in passages]
+        category = classify_question(question)
+        passages = []
 
-        if not passages or max(passage.score for passage in passages) <= settings.RAG_MIN_SCORE:
+        if category != "app_usage":
+            raw_passages = await retrieve_passages(
+                db, question, settings.RAG_MAX_CHUNKS
+            )
+            min_score = max(settings.RAG_MIN_SCORE, 0.0)
+            passages = [p for p in raw_passages if p.score > min_score]
+            citations = [_citation(passage) for passage in passages]
+
+        # Only return the insufficient-evidence fallback when the question is
+        # outside health/MediCue scope AND has no relevant knowledge-base match.
+        if category == "out_of_scope" and not passages:
             assistant_message = ChatMessage(
                 conversation_id=conversation.id,
                 role="assistant",
@@ -63,8 +72,15 @@ async def process_message(
                 citations=[],
             )
         else:
+            effective_category = "general_health" if category == "out_of_scope" else category
             try:
-                answer = await llm.generate(build_rag_messages(question, passages))
+                answer = await llm.generate(
+                    build_assistant_messages(
+                        question,
+                        category=effective_category,
+                        passages=passages,
+                    )
+                )
                 assistant_message = ChatMessage(
                     conversation_id=conversation.id,
                     role="assistant",

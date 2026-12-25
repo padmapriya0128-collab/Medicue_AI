@@ -417,3 +417,260 @@ async def test_patient_dashboard_includes_scans(
     assert len(data["scans"]) == 1
     assert data["scans"][0]["id"] == uploaded["id"]
     assert data["scans"][0]["title"]
+
+@pytest.mark.asyncio
+async def test_delete_patient_scan_removes_only_target_and_preserves_related(
+    client: AsyncClient, db_session, temp_storage: Path
+):
+    from datetime import datetime, timezone
+    import uuid as uuid_lib
+    from app.models.user import (
+        AIAnalysis,
+        Case,
+        DoctorAssessment,
+        DoctorReviewRequest,
+        GeneratedReport,
+        MedicalDocument,
+        MedicalReport,
+        OcrResult,
+    )
+    from app.services.storage import get_storage
+
+    await _register_patient(client)
+    patient_id = await _user_id(db_session, PATIENT_REGISTER["email"])
+    await _register_doctor(client)
+    doctor_id = await _user_id(db_session, DOCTOR_REGISTER["email"])
+    await _login_patient(client)
+
+    scan1 = (await _upload_png(client, filename="delete_me.png")).json()
+    scan2 = (await _upload_png(client, filename="keep_me.png")).json()
+    scan1_uuid = uuid_lib.UUID(scan1["id"])
+    scan2_uuid = uuid_lib.UUID(scan2["id"])
+
+    storage = get_storage()
+
+    # Load scan rows to get storage keys
+    s1 = (await db_session.execute(select(Scan).where(Scan.id == scan1_uuid))).scalar_one()
+    s2 = (await db_session.execute(select(Scan).where(Scan.id == scan2_uuid))).scalar_one()
+    s1_orig = storage.path(s1.storage_key)
+    s1_proc = storage.path(s1.processed_storage_key)
+    s2_orig = storage.path(s2.storage_key)
+    assert s1_orig.exists() and s1_proc.exists() and s2_orig.exists()
+
+    # Create local heatmap for scan1 and 18-score AI analysis for both scans
+    heatmap1_key = storage.save(_png_bytes(), f"patients/{patient_id}/heatmaps", ".png")
+    heatmap1_path = storage.path(heatmap1_key)
+    scores_18 = {f"Pathology_{i}": round(0.05 * i, 4) for i in range(1, 19)}
+
+    analysis1 = AIAnalysis(
+        scan_id=scan1_uuid,
+        patient_id=patient_id,
+        model_identifier="chest-model",
+        model_version="1.0",
+        status="completed",
+        predicted_class="Pathology_18",
+        confidence=0.9,
+        confidence_values=scores_18,
+        heatmap_storage_key=heatmap1_key,
+    )
+    analysis2 = AIAnalysis(
+        scan_id=scan2_uuid,
+        patient_id=patient_id,
+        model_identifier="chest-model",
+        model_version="1.0",
+        status="completed",
+        predicted_class="Pathology_1",
+        confidence=0.1,
+        confidence_values=scores_18,
+    )
+    db_session.add_all([analysis1, analysis2])
+    await db_session.flush()
+
+    # Dependent review request & doctor assessment on scan1
+    review_req = DoctorReviewRequest(
+        patient_id=patient_id,
+        scan_id=scan1_uuid,
+        analysis_id=analysis1.id,
+        status="pending",
+    )
+    assessment = DoctorAssessment(
+        doctor_id=doctor_id,
+        patient_id=patient_id,
+        scan_id=scan1_uuid,
+        findings="Initial review findings.",
+    )
+    db_session.add_all([review_req, assessment])
+
+    # Preserved records referencing scan1 / analysis1
+    doc_key = storage.save(b"%PDF-1.4 doc", f"patients/{patient_id}/documents", ".pdf")
+    doc = MedicalDocument(
+        patient_id=patient_id,
+        title="Lab Doc",
+        document_type="lab_report",
+        original_filename="lab.pdf",
+        storage_key=doc_key,
+        file_format="pdf",
+        mime_type="application/pdf",
+        file_size_bytes=12,
+    )
+    db_session.add(doc)
+    await db_session.flush()
+
+    ocr = OcrResult(
+        patient_id=patient_id,
+        document_id=doc.id,
+        scan_id=scan1_uuid,
+        status="completed",
+        extracted_text="sample",
+    )
+    pdf_key = storage.save(b"%PDF-1.4 report", f"patients/{patient_id}/reports", ".pdf")
+    pdf_path = storage.path(pdf_key)
+    gen_report = GeneratedReport(
+        patient_id=patient_id,
+        report_type="xray_analysis",
+        title="Generated Report",
+        analysis_id=analysis1.id,
+        storage_key=pdf_key,
+        file_size_bytes=15,
+        generation_status="completed",
+    )
+    case = Case(
+        patient_id=patient_id,
+        doctor_id=doctor_id,
+        scan_title="Case Title",
+        scan_category="chest_xray",
+        submitted_at=datetime.now(timezone.utc),
+        status="pending_review",
+        scan_id=str(scan1_uuid),
+    )
+    med_report = MedicalReport(
+        patient_id=patient_id,
+        scan_id=str(scan1_uuid),
+        title="Doctor Report",
+        source_type="doctor_verified",
+        status="verified",
+    )
+    db_session.add_all([ocr, gen_report, case, med_report])
+    await db_session.commit()
+
+    # Delete scan1
+    resp = await client.delete(f"/patient/scans/{scan1['id']}")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["message"] == "Scan deleted successfully."
+
+    # Repeat delete -> 404
+    assert (await client.delete(f"/patient/scans/{scan1['id']}")).status_code == 404
+
+    # Stored files for scan1 removed
+    assert not s1_orig.exists()
+    assert not s1_proc.exists()
+    assert not heatmap1_path.exists()
+
+    # Save IDs before expiring session cache
+    gen_report_id = gen_report.id
+    ocr_id = ocr.id
+    case_id = case.id
+    med_report_id = med_report.id
+
+    # Expire session cache to verify real DB state
+    db_session.expire_all()
+
+    # Scan1 and its dependent rows removed
+    assert (await db_session.execute(select(Scan).where(Scan.id == scan1_uuid))).scalar_one_or_none() is None
+    assert (await db_session.execute(select(AIAnalysis).where(AIAnalysis.scan_id == scan1_uuid))).scalar_one_or_none() is None
+    assert (await db_session.execute(select(DoctorReviewRequest).where(DoctorReviewRequest.scan_id == scan1_uuid))).scalar_one_or_none() is None
+    assert (await db_session.execute(select(DoctorAssessment).where(DoctorAssessment.scan_id == scan1_uuid))).scalar_one_or_none() is None
+
+    # GeneratedReport preserved with analysis_id unlinked and PDF still on disk
+    gr_after = (await db_session.execute(select(GeneratedReport).where(GeneratedReport.id == gen_report_id))).scalar_one_or_none()
+    assert gr_after is not None
+    assert gr_after.analysis_id is None
+    assert pdf_path.exists()
+
+    # OcrResult, Case, and MedicalReport preserved
+    ocr_after = (await db_session.execute(select(OcrResult).where(OcrResult.id == ocr_id))).scalar_one_or_none()
+    assert ocr_after is not None
+    assert ocr_after.scan_id is None
+    assert (await db_session.execute(select(Case).where(Case.id == case_id))).scalar_one_or_none() is not None
+    assert (await db_session.execute(select(MedicalReport).where(MedicalReport.id == med_report_id))).scalar_one_or_none() is not None
+
+    # Scan2, its image, and its 18-score AI analysis continue to work
+    listed = (await client.get("/patient/scans")).json()
+    assert [s["id"] for s in listed] == [scan2["id"]]
+    assert (await client.get(f"/patient/scans/{scan2['id']}/view")).status_code == 200
+    assert (await client.get(f"/patient/scans/{scan2['id']}/download")).status_code == 200
+    assert s2_orig.exists()
+    a2_after = (await db_session.execute(select(AIAnalysis).where(AIAnalysis.scan_id == scan2_uuid))).scalar_one_or_none()
+    assert a2_after is not None
+    assert a2_after.confidence_values == scores_18
+    dashboard = (await client.get("/patient/dashboard")).json()
+    assert [s["id"] for s in dashboard["scans"]] == [scan2["id"]]
+
+
+@pytest.mark.asyncio
+async def test_delete_patient_scan_allows_external_heatmap_url(
+    client: AsyncClient, db_session
+):
+    import uuid as uuid_lib
+    from app.models.user import AIAnalysis
+
+    await _register_patient(client)
+    patient_id = await _user_id(db_session, PATIENT_REGISTER["email"])
+    uploaded = (await _upload_png(client)).json()
+    scan_uuid = uuid_lib.UUID(uploaded["id"])
+
+    db_session.add(
+        AIAnalysis(
+            scan_id=scan_uuid,
+            patient_id=patient_id,
+            status="completed",
+            heatmap_storage_key="https://example.com/heatmap.png",
+        )
+    )
+    await db_session.commit()
+
+    resp = await client.delete(f"/patient/scans/{uploaded['id']}")
+    assert resp.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_delete_patient_scan_enforces_ownership_and_auth(client: AsyncClient):
+    await _register_patient(client)
+    uploaded = (await _upload_png(client)).json()
+
+    # Unauthenticated -> 401
+    anonymous = AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    )
+    async with anonymous:
+        assert (
+            await anonymous.delete(f"/patient/scans/{uploaded['id']}")
+        ).status_code == 401
+
+    # Another patient -> 404 and scan remains intact
+    await _register_patient(
+        client,
+        payload={
+            **PATIENT_REGISTER,
+            "fullName": "Bob Patient",
+            "email": "bob.scan.delete@example.com",
+        },
+    )
+    assert (
+        await client.delete(f"/patient/scans/{uploaded['id']}")
+    ).status_code == 404
+
+    # Doctor role -> 403
+    await _register_doctor(client)
+    await _login_doctor(client)
+    assert (
+        await client.delete(f"/patient/scans/{uploaded['id']}")
+    ).status_code == 403
+
+    # Owner still sees the scan and can delete it -> 200
+    await _login_patient(client)
+    assert len((await client.get("/patient/scans")).json()) == 1
+    assert (
+        await client.delete(f"/patient/scans/{uploaded['id']}")
+    ).status_code == 200
+    assert (await client.get("/patient/scans")).json() == []

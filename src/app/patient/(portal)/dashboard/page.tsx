@@ -13,9 +13,11 @@ import {
   CardTitle,
   EmptyState,
   Icon,
+  Spinner,
   type IconName,
 } from "@/components/ui";
 import { ROUTES } from "@/lib/navigation/routes";
+import { usePatientDashboard } from "@/lib/queries/usePatientRecords";
 
 interface CategoryAction {
   label: string;
@@ -168,6 +170,72 @@ const PATIENT_CATEGORIES: DashboardCategory[] = [
 ];
 
 export default function PatientDashboardPage() {
+  const {
+    data: dashboard,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = usePatientDashboard();
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6">
+        <section className="rounded-lg border border-navy-grey bg-clinical-white p-6">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+            <div className="space-y-1.5">
+              <p className="font-medical text-xs uppercase tracking-wider text-medical-blue">
+                Patient Dashboard
+              </p>
+              <h1 className="font-heading text-2xl sm:text-3xl font-bold text-charcoal">
+                Loading...
+              </h1>
+            </div>
+          </div>
+        </section>
+        <div className="py-10 flex items-center justify-center gap-2 text-medical-blue">
+          <Spinner size="md" label="Loading dashboard" />
+          <span className="font-sans text-sm text-charcoal">Loading your dashboard...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (isError) {
+    return (
+      <div className="space-y-6">
+        <section className="rounded-lg border border-navy-grey bg-clinical-white p-6">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+            <div className="space-y-1.5">
+              <p className="font-medical text-xs uppercase tracking-wider text-medical-blue">
+                Patient Dashboard
+              </p>
+              <h1 className="font-heading text-2xl sm:text-3xl font-bold text-charcoal">
+                Hello, Patient!
+              </h1>
+            </div>
+          </div>
+        </section>
+        <Alert variant="alert" title="Unable to Load Dashboard" action={
+          <Button variant="danger" size="sm" onClick={() => refetch()}>
+            Retry
+          </Button>
+        }>
+          {error.message}
+        </Alert>
+      </div>
+    );
+  }
+
+  if (!dashboard) {
+    return null;
+  }
+
+  const patientName = dashboard.profile.fullName || "Patient";
+  const scans = dashboard.scans;
+  const reports = dashboard.reports;
+  const appointments = dashboard.appointments;
+
   return (
     <div className="space-y-6">
       {/* Greeting & Primary Upload X-Ray Banner matching MEDICUE AI.pdf */}
@@ -178,7 +246,7 @@ export default function PatientDashboardPage() {
               Patient Dashboard
             </p>
             <h1 className="font-heading text-2xl sm:text-3xl font-bold text-charcoal">
-              Hello, Patient!
+              Hello, {patientName}!
             </h1>
             <p className="font-sans text-sm text-charcoal/80">
               Your health is our priority. Upload an X-ray or medical report to
@@ -286,7 +354,7 @@ export default function PatientDashboardPage() {
         </div>
       </section>
 
-      {/* Recent Scans & Reports Status (Empty State until Phase 12 Backend) */}
+      {/* Recent Scans & Reports Status */}
       <section className="space-y-4">
         <Card>
           <CardHeader>
@@ -307,16 +375,113 @@ export default function PatientDashboardPage() {
           </CardHeader>
 
           <CardContent>
-            <EmptyState
-              title="No Scans or Reports Loaded Yet"
-              description="Once you upload an X-ray or connect your patient record to the backend, your scan status and doctor-verified reports will appear here."
-              backendNote="TODO(backend): Connect GET /patient/scans and GET /patient/reports via TanStack Query in Phase 12"
-              action={
-                <Link href={ROUTES.patient.uploadXray}>
-                  <Button variant="primary">Upload Your First X-Ray</Button>
-                </Link>
-              }
-            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <Card>
+                <CardContent className="p-4">
+                  <p className="font-medical text-xs uppercase text-charcoal/65">
+                    Scans
+                  </p>
+                  <p className="font-heading text-2xl font-bold text-medical-blue mt-1">
+                    {scans.length}
+                  </p>
+                </CardContent>
+              </Card>
+              <Card>
+                <CardContent className="p-4">
+                  <p className="font-medical text-xs uppercase text-charcoal/65">
+                    Reports
+                  </p>
+                  <p className="font-heading text-2xl font-bold text-charcoal mt-1">
+                    {reports.length}
+                  </p>
+                </CardContent>
+              </Card>
+              <Card>
+                <CardContent className="p-4">
+                  <p className="font-medical text-xs uppercase text-charcoal/65">
+                    Appointments
+                  </p>
+                  <p className="font-heading text-2xl font-bold text-charcoal mt-1">
+                    {appointments.length}
+                  </p>
+                </CardContent>
+              </Card>
+              <Card>
+                <CardContent className="p-4">
+                  <p className="font-medical text-xs uppercase text-charcoal/65">
+                    Role
+                  </p>
+                  <p className="font-heading text-2xl font-bold text-charcoal mt-1">
+                    {dashboard.profile.role}
+                  </p>
+                </CardContent>
+              </Card>
+            </div>
+
+            {scans.length === 0 && reports.length === 0 ? (
+              <EmptyState
+                title="No Scans or Reports Yet"
+                description="Upload your first X-ray or medical report to get started."
+                action={
+                  <Link href={ROUTES.patient.uploadXray}>
+                    <Button variant="primary">Upload Your First X-Ray</Button>
+                  </Link>
+                }
+              />
+            ) : (
+              <div className="space-y-3">
+                {scans.length > 0 && (
+                  <div>
+                    <h3 className="font-sans text-sm font-semibold text-charcoal mb-2">
+                      Recent Scans
+                    </h3>
+                    <div className="space-y-2">
+                      {scans.slice(0, 5).map((scan) => (
+                        <div
+                          key={scan.id}
+                          className="rounded-md border border-navy-grey bg-ice-blue/40 p-3 flex items-center justify-between gap-3"
+                        >
+                          <div>
+                            <p className="font-sans text-sm font-semibold text-charcoal">
+                              {scan.title}
+                            </p>
+                            <p className="font-medical text-xs text-charcoal/70 mt-0.5">
+                              {scan.uploadedAt} · {scan.status}
+                            </p>
+                          </div>
+                          <Badge variant="info">{scan.status}</Badge>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {reports.length > 0 && (
+                  <div className="mt-4">
+                    <h3 className="font-sans text-sm font-semibold text-charcoal mb-2">
+                      Recent Reports
+                    </h3>
+                    <div className="space-y-2">
+                      {reports.slice(0, 5).map((report) => (
+                        <div
+                          key={report.id}
+                          className="rounded-md border border-navy-grey bg-ice-blue/40 p-3 flex items-center justify-between gap-3"
+                        >
+                          <div>
+                            <p className="font-sans text-sm font-semibold text-charcoal">
+                              {report.title}
+                            </p>
+                            <p className="font-medical text-xs text-charcoal/70 mt-0.5">
+                              {report.createdAt} · {report.status}
+                            </p>
+                          </div>
+                          <Badge variant="info">{report.status}</Badge>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </CardContent>
         </Card>
 

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source not "../../backend";
 
 :root {
   --color-deep-medical-blue: #123B70;

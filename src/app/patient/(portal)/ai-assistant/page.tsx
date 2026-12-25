@@ -3,7 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import React, { Suspense, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { BackButton } from "@/components/layout";
 import {
@@ -12,13 +12,20 @@ import {
   Button,
   Card,
   CardContent,
+  ChatMarkdown,
   Icon,
   Input,
   Select,
   Spinner,
+  type SelectOption,
 } from "@/components/ui";
 import { ROUTES } from "@/lib/navigation/routes";
-import { useSendAiAssistantMessage } from "@/lib/queries/usePatientAiAssistance";
+import {
+  useCreatePatientConversation,
+  usePatientConversations,
+  usePatientConversationDetail,
+  useSendAiAssistantMessage,
+} from "@/lib/queries/usePatientAiAssistance";
 import { usePatientScans } from "@/lib/queries/usePatientRecords";
 import {
   aiAssistantMessageSchema,
@@ -44,6 +51,8 @@ const INITIAL_MESSAGES: AiChatMessage[] = [
   },
 ];
 
+let optimisticIdCounter = 0;
+
 interface BrowserSpeechRecognition {
   lang: string;
   interimResults: boolean;
@@ -59,8 +68,16 @@ function PatientAiAssistantContent() {
   const initialScanId = searchParams.get("scanId") ?? "";
 
   const { data: scans = [] } = usePatientScans();
+  const { data: conversations = [] } = usePatientConversations();
+  const [selectedConversationId, setSelectedConversationId] = useState<
+    string | null
+  >(null);
+  const createConversation = useCreatePatientConversation();
+  const conversationDetailQuery = usePatientConversationDetail(
+    selectedConversationId ?? "",
+  );
   const chatMutation = useSendAiAssistantMessage();
-  const [messages, setMessages] = useState<AiChatMessage[]>(INITIAL_MESSAGES);
+  const [localMessages, setLocalMessages] = useState<AiChatMessage[]>([]);
   const [selectedScanId, setSelectedScanId] = useState(initialScanId);
   const [isListening, setIsListening] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -88,7 +105,32 @@ function PatientAiAssistantContent() {
     [scans],
   );
 
-  const sendMessage = (text: string) => {
+  const conversationOptions = useMemo<SelectOption[]>(
+    () => [
+      { value: "new", label: "Create new conversation" },
+      ...conversations.map((c) => ({ value: c.id, label: c.title })),
+    ],
+    [conversations],
+  );
+
+  const backendMessages = useMemo(() => {
+    if (!selectedConversationId || !conversationDetailQuery.data) {
+      return INITIAL_MESSAGES;
+    }
+    return conversationDetailQuery.data.messages.map((m) => ({
+      id: m.id,
+      sender: m.role === "user" ? "patient" : "assistant",
+      content: m.content ?? "",
+      timestamp: m.createdAt,
+    }));
+  }, [selectedConversationId, conversationDetailQuery.data]);
+
+  const messages = useMemo(
+    () => [...backendMessages, ...localMessages],
+    [backendMessages, localMessages],
+  );
+
+  const sendMessage = useCallback(async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || chatMutation.isPending) return;
 
@@ -97,10 +139,11 @@ function PatientAiAssistantContent() {
       minute: "2-digit",
     });
 
-    setMessages((prev) => [
+    const optimisticId = `patient-${++optimisticIdCounter}`;
+    setLocalMessages((prev) => [
       ...prev,
       {
-        id: `patient-${prev.length + 1}`,
+        id: optimisticId,
         sender: "patient",
         content: trimmed,
         timestamp,
@@ -108,14 +151,51 @@ function PatientAiAssistantContent() {
     ]);
     reset({ message: "", scanId: selectedScanId });
 
+    // Ensure a conversation exists before sending; never send with an empty ID.
+    let convId = selectedConversationId;
+    if (!convId) {
+      try {
+        const result = await createConversation.mutateAsync({
+          title: "New conversation",
+        });
+        convId = result.id;
+        setSelectedConversationId(convId);
+      } catch {
+        setLocalMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+        return;
+      }
+    }
+
     chatMutation.mutate(
-      { message: trimmed, scanId: selectedScanId || undefined },
+      { conversationId: convId, message: trimmed },
       {
-        onSuccess: (reply) => {
-          setMessages((prev) => [...prev, reply.assistantMessage]);
+        onSuccess: () => {
+          // The mutation succeeded; the backend now owns all messages.
+          // Clear local optimistic state so messages render exactly once
+          // from backendMessages after the query invalidation refetch.
+          setLocalMessages([]);
         },
       },
     );
+  }, [
+    chatMutation,
+    createConversation,
+    selectedConversationId,
+    selectedScanId,
+    reset,
+  ]);
+
+  const handleConversationChange = (
+    e: React.ChangeEvent<HTMLSelectElement>,
+  ) => {
+    const value = e.target.value;
+    if (value === "new") {
+      setSelectedConversationId(null);
+      setLocalMessages([]);
+      return;
+    }
+    setSelectedConversationId(value);
+    setLocalMessages([]);
   };
 
   const handleVoiceInput = () => {
@@ -171,9 +251,12 @@ function PatientAiAssistantContent() {
     }
   };
 
-  const onSubmit = (values: AiAssistantMessageValues) => {
-    sendMessage(values.message);
-  };
+  const onSubmit = useCallback(
+    (values: AiAssistantMessageValues) => {
+      sendMessage(values.message);
+    },
+    [sendMessage],
+  );
 
   return (
     <div className="space-y-6">
@@ -211,19 +294,31 @@ function PatientAiAssistantContent() {
           </p>
         </div>
 
-        <div className="w-full lg:w-72">
-          <Select
-            label="Scan Context (Optional)"
-            placeholder={
-              scanOptions.length > 0
-                ? "Attach a scan context"
-                : "No backend scans loaded"
-            }
-            disabled={scanOptions.length === 0 || chatMutation.isPending}
-            options={scanOptions}
-            value={selectedScanId}
-            onChange={(e) => setSelectedScanId(e.target.value)}
-          />
+        <div className="flex flex-wrap gap-4 w-full">
+          <div className="w-full lg:w-72">
+            <Select
+              label="Conversation"
+              placeholder="Select or create a conversation"
+              disabled={chatMutation.isPending}
+              options={conversationOptions}
+              value={selectedConversationId ?? "new"}
+              onChange={handleConversationChange}
+            />
+          </div>
+          <div className="w-full lg:w-72">
+            <Select
+              label="Scan Context (Optional)"
+              placeholder={
+                scanOptions.length > 0
+                  ? "Attach a scan context"
+                  : "No backend scans loaded"
+              }
+              disabled={scanOptions.length === 0 || chatMutation.isPending}
+              options={scanOptions}
+              value={selectedScanId}
+              onChange={(e) => setSelectedScanId(e.target.value)}
+            />
+          </div>
         </div>
       </div>
 
@@ -236,7 +331,7 @@ function PatientAiAssistantContent() {
             <p className="font-medical text-[11px] text-ice-blue">
               {selectedScanId
                 ? `Context: ${selectedScanId}`
-                : "Friendly Patient Companion · TODO(backend)"}
+                : "Friendly Patient Companion"}
             </p>
           </div>
 
@@ -246,7 +341,8 @@ function PatientAiAssistantContent() {
             size="sm"
             disabled={chatMutation.isPending}
             onClick={() => {
-              setMessages(INITIAL_MESSAGES);
+              setSelectedConversationId(null);
+              setLocalMessages([]);
               setVoiceError(null);
               chatMutation.reset();
             }}
@@ -271,18 +367,24 @@ function PatientAiAssistantContent() {
                   }`}
                 >
                   <div
-                    className={`max-w-xl rounded-lg px-4 py-3 text-sm font-sans leading-relaxed ${
+                    className={`max-w-2xl rounded-lg px-4 py-3 text-sm font-sans leading-relaxed ${
                       isPatient
                         ? "bg-medical-blue text-clinical-white"
-                        : "bg-ice-blue text-charcoal border border-navy-grey"
+                        : "bg-ice-blue text-charcoal border border-navy-grey w-full sm:w-auto"
                     }`}
                   >
                     {!isPatient && (
-                      <p className="font-medical text-[11px] font-medium uppercase text-medical-blue mb-1">
+                      <p className="font-medical text-[11px] font-medium uppercase text-medical-blue mb-2">
                         MediCue AI Companion
                       </p>
                     )}
-                    <p>{msg.content}</p>
+                    {isPatient ? (
+                      <p className="whitespace-pre-wrap break-words">
+                        {msg.content}
+                      </p>
+                    ) : (
+                      <ChatMarkdown content={msg.content} />
+                    )}
                   </div>
                   <span className="font-medical text-[10px] text-charcoal/60 mt-1 px-1">
                     {msg.timestamp}
