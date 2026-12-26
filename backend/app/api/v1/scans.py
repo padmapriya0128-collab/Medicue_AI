@@ -4,7 +4,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -104,7 +104,7 @@ async def _doctor_scan_or_404(
     return scan
 
 
-def _scan_response_file(scan: Scan, *, prefer_processed: bool) -> tuple[Path, str]:
+def _scan_response_bytes(scan: Scan, *, prefer_processed: bool) -> tuple[bytes, str]:
     storage = get_storage()
     candidates: list[tuple[str, str]] = []
     if prefer_processed and scan.processed_storage_key:
@@ -116,11 +116,10 @@ def _scan_response_file(scan: Scan, *, prefer_processed: bool) -> tuple[Path, st
         if key.startswith(("http://", "https://")):
             continue
         try:
-            candidate_path = storage.path(key)
-        except StorageError:
+            data = storage.read(key)
+        except (FileNotFoundError, StorageError, OSError):
             continue
-        if candidate_path.is_file():
-            return candidate_path, media_type
+        return data, media_type
 
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
@@ -454,8 +453,8 @@ async def view_patient_scan(
 ):
     """Securely view a scan (processed preview when available)."""
     scan = await _patient_scan_or_404(db, scan_id, current_user.id)
-    path, media_type = _scan_response_file(scan, prefer_processed=True)
-    return FileResponse(path, media_type=media_type)
+    data, media_type = _scan_response_bytes(scan, prefer_processed=True)
+    return Response(content=data, media_type=media_type)
 
 
 @router.get(
@@ -469,11 +468,12 @@ async def download_patient_scan(
 ):
     """Download the original scan owned by the authenticated patient."""
     scan = await _patient_scan_or_404(db, scan_id, current_user.id)
-    path, media_type = _scan_response_file(scan, prefer_processed=False)
-    return FileResponse(
-        path,
+    data, media_type = _scan_response_bytes(scan, prefer_processed=False)
+    safe_name = (scan.original_filename or "scan").replace('"', "")
+    return Response(
+        content=data,
         media_type=media_type,
-        filename=scan.original_filename,
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
     )
 
 
@@ -600,8 +600,8 @@ async def view_doctor_scan(
 ):
     """Securely view an authorized scan (processed preview when available)."""
     scan = await _doctor_scan_or_404(db, scan_id, current_user.id)
-    path, media_type = _scan_response_file(scan, prefer_processed=True)
-    return FileResponse(path, media_type=media_type)
+    data, media_type = _scan_response_bytes(scan, prefer_processed=True)
+    return Response(content=data, media_type=media_type)
 
 
 @router.get(
@@ -615,9 +615,10 @@ async def download_doctor_scan(
 ):
     """Download the original scan for an authorized patient."""
     scan = await _doctor_scan_or_404(db, scan_id, current_user.id)
-    path, media_type = _scan_response_file(scan, prefer_processed=False)
-    return FileResponse(
-        path,
+    data, media_type = _scan_response_bytes(scan, prefer_processed=False)
+    safe_name = (scan.original_filename or "scan").replace('"', "")
+    return Response(
+        content=data,
         media_type=media_type,
-        filename=scan.original_filename,
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
     )

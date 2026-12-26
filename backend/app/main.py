@@ -101,13 +101,16 @@ async def general_exception_handler(request, exc):
 
 @app.on_event("startup")
 async def startup():
-    """Create database tables on startup."""
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    # Enable WAL mode so concurrent SQLite connections see committed data.
-    async with AsyncSessionLocal() as session:
-        await session.execute(text("PRAGMA journal_mode=WAL"))
-        await session.commit()
+    """Initialize SQLite dev tables when enabled; use Alembic for PostgreSQL."""
+    is_sqlite = engine.dialect.name == "sqlite"
+    if settings.DB_AUTO_CREATE_TABLES and is_sqlite:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+    # Enable WAL mode only on SQLite so concurrent connections see committed data.
+    if is_sqlite:
+        async with AsyncSessionLocal() as session:
+            await session.execute(text("PRAGMA journal_mode=WAL"))
+            await session.commit()
 
 
 @app.get("/health")

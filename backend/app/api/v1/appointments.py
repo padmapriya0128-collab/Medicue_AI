@@ -90,7 +90,7 @@ def _attached_scan_file_available(scan: Scan) -> bool:
         if not key or key.startswith(("http://", "https://")):
             continue
         try:
-            if storage.path(key).is_file():
+            if storage.exists(key):
                 return True
         except StorageError:
             continue

@@ -19,12 +19,17 @@ class Settings(BaseSettings):
     # CORS
     CORS_ORIGINS: List[str] = ["http://localhost:3000"]
 
-    # Database (PostgreSQL)
+    # Database (SQLite for local dev, PostgreSQL for deployment)
     DATABASE_URL: str
+    DB_AUTO_CREATE_TABLES: bool = True
 
-    # File Storage
+    # File Storage ("local" or "supabase")
     STORAGE_TYPE: str = "local"
     LOCAL_STORAGE_PATH: str = "./uploads"
+    SUPABASE_URL: str = ""
+    SUPABASE_SERVICE_ROLE_KEY: str = ""
+    SUPABASE_STORAGE_BUCKET: str = "medicue-private"
+    SUPABASE_STORAGE_TIMEOUT_SECONDS: float = 30.0
     MAX_XRAY_SIZE_MB: int = 15
     MAX_REPORT_SIZE_MB: int = 10
 
@@ -79,7 +84,17 @@ class Settings(BaseSettings):
     @classmethod
     def parse_cors_origins(cls, v):
         if isinstance(v, str):
-            return [s.strip() for s in v.split(",") if s.strip()]
+            raw = v.strip()
+            if raw.startswith("["):
+                import json
+
+                try:
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, list):
+                        return [str(s).strip() for s in parsed if str(s).strip()]
+                except json.JSONDecodeError:
+                    pass
+            return [s.strip() for s in raw.split(",") if s.strip()]
         return v
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "ignore"}

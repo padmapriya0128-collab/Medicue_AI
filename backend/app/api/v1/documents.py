@@ -5,7 +5,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -35,7 +35,7 @@ from app.services.ocr import (
     ocr_engine_info,
     sha256_hex,
 )
-from app.services.storage import get_storage
+from app.services.storage import StorageError, get_storage
 
 
 router = APIRouter()
@@ -122,9 +122,14 @@ async def _doctor_document_or_404(
     return document
 
 
-def _storage_file(document: MedicalDocument):
-    storage = get_storage()
-    return storage.path(document.storage_key)
+def _storage_bytes(document: MedicalDocument) -> bytes:
+    try:
+        return get_storage().read(document.storage_key)
+    except (FileNotFoundError, StorageError, OSError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document file is unavailable.",
+        ) from exc
 
 
 def _validate_upload(file: UploadFile, data: bytes) -> None:
@@ -266,11 +271,12 @@ async def download_patient_document(
 ):
     """Download the original document owned by the authenticated patient."""
     document = await _document_or_404(db, document_id, current_user.id)
-    path = _storage_file(document)
-    return FileResponse(
-        path,
+    data = _storage_bytes(document)
+    safe_name = (document.original_filename or "document").replace('"', "")
+    return Response(
+        content=data,
         media_type=document.mime_type,
-        filename=document.original_filename,
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
     )
 
 
@@ -436,11 +442,12 @@ async def download_doctor_document(
 ):
     """Download the original document for an authorized patient."""
     document = await _doctor_document_or_404(db, document_id, current_user.id)
-    path = _storage_file(document)
-    return FileResponse(
-        path,
+    data = _storage_bytes(document)
+    safe_name = (document.original_filename or "document").replace('"', "")
+    return Response(
+        content=data,
         media_type=document.mime_type,
-        filename=document.original_filename,
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
     )
 
 

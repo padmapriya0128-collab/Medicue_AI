@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -401,20 +401,14 @@ async def _heatmap_file(
         )
 
     try:
-        path = get_storage().path(storage_key)
-    except StorageError as exc:
+        data = await asyncio.to_thread(get_storage().read, storage_key)
+    except (FileNotFoundError, StorageError, OSError) as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Heatmap not available.",
         ) from exc
 
-    if not path.is_file():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Heatmap not available.",
-        )
-
-    return FileResponse(path, media_type="image/png")
+    return Response(content=data, media_type="image/png")
 
 
 async def _generate_and_store_gradcam(
@@ -475,9 +469,9 @@ async def _generate_and_store_gradcam(
         ) from exc
 
     storage_key = _pathology_heatmap_key(scan, canonical_pathology)
-    target_path = storage.path(storage_key)
-    target_path.parent.mkdir(parents=True, exist_ok=True)
-    await asyncio.to_thread(target_path.write_bytes, result.image_bytes)
+    await asyncio.to_thread(
+        storage.put, storage_key, result.image_bytes, "image/png"
+    )
 
     if (
         analysis.heatmap_storage_key is None

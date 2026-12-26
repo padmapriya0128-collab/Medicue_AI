@@ -8,7 +8,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -111,8 +111,14 @@ async def _doctor_report_or_404(
     return report
 
 
-def _report_storage_path(report: GeneratedReport):
-    return get_storage().path(report.storage_key)
+def _report_storage_bytes(report: GeneratedReport) -> bytes:
+    try:
+        return get_storage().read(report.storage_key)
+    except (FileNotFoundError, StorageError, OSError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Report file is unavailable.",
+        ) from exc
 
 
 async def _generate_patient_summary(
@@ -793,11 +799,14 @@ def _build_scan_summaries(
     return summaries
 
 
-def _extract_pdf_text(pdf_path: Path, max_chars: int = 20000) -> str:
+def _extract_pdf_text(pdf_source: bytes | Path, max_chars: int = 20000) -> str:
     """Extract text from a stored PDF safely using PyMuPDF."""
     import fitz
 
-    doc = fitz.open(str(pdf_path))
+    if isinstance(pdf_source, (bytes, bytearray)):
+        doc = fitz.open(stream=bytes(pdf_source), filetype="pdf")
+    else:
+        doc = fitz.open(str(pdf_source))
     try:
         chunks = [page.get_text("text") for page in doc]
     finally:
@@ -958,10 +967,9 @@ async def simplify_patient_report(
 
             pdf_text = ""
             try:
-                pdf_path = _report_storage_path(gen_report)
-                if pdf_path.exists():
-                    pdf_text = _extract_pdf_text(pdf_path, max_chars=20000)
-            except (StorageError, OSError, RuntimeError):
+                pdf_bytes = _report_storage_bytes(gen_report)
+                pdf_text = _extract_pdf_text(pdf_bytes, max_chars=20000)
+            except (HTTPException, StorageError, OSError, RuntimeError):
                 pdf_text = ""
 
             extra_parts: list[str] = []
@@ -1126,11 +1134,11 @@ async def download_patient_report(
 ):
     """Download (or view inline) a generated report owned by the authenticated patient."""
     report = await _report_or_404(db, report_id, current_user.id)
-    path = _report_storage_path(report)
+    data = _report_storage_bytes(report)
     disposition = "inline" if inline else "attachment"
     safe_name = f"{(report.title or 'report').replace(chr(34), '')}.pdf"
-    return FileResponse(
-        path,
+    return Response(
+        content=data,
         media_type="application/pdf",
         headers={"Content-Disposition": f'{disposition}; filename="{safe_name}"'},
     )
@@ -1261,11 +1269,12 @@ async def download_doctor_report(
 ):
     """Download a generated report for an authorized patient."""
     report = await _doctor_report_or_404(db, report_id, current_user.id)
-    path = _report_storage_path(report)
-    return FileResponse(
-        path,
+    data = _report_storage_bytes(report)
+    safe_name = f"{(report.title or 'report').replace(chr(34), '')}.pdf"
+    return Response(
+        content=data,
         media_type="application/pdf",
-        filename=f"{report.title or 'report'}.pdf",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
     )
 
 

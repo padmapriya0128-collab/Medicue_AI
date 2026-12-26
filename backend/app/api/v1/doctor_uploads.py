@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_role
 from app.api.v1.medical_records import _doctor_can_access_patient
-from app.api.v1.scans import _scan_response_file, _scan_to_response
+from app.api.v1.scans import _scan_to_response
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.user import Appointment, Case, Scan, User
