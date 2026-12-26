@@ -114,9 +114,10 @@ class SupabaseStorage:
 
     def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         headers = {
-            "Authorization": f"Bearer {self.service_role_key}",
             "apikey": self.service_role_key,
         }
+        if not self.service_role_key.startswith("sb_secret_"):
+            headers["Authorization"] = f"Bearer {self.service_role_key}"
         if extra:
             headers.update(extra)
         return headers

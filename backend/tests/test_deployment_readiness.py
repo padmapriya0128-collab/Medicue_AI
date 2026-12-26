@@ -194,3 +194,27 @@ def test_supabase_storage_exists_raises_on_network_error(monkeypatch):
 
     with pytest.raises(StorageError, match="ConnectError"):
         storage.exists("scans/test.png")
+
+
+def test_supabase_storage_headers_for_new_secret_key():
+    storage = SupabaseStorage(
+        supabase_url="https://demo.supabase.co",
+        service_role_key="sb_secret_fake_test_value",
+        bucket="medicue-private",
+    )
+    headers = storage._headers({"Content-Type": "image/png"})
+    assert headers["apikey"] == "sb_secret_fake_test_value"
+    assert "Authorization" not in headers
+    assert headers["Content-Type"] == "image/png"
+
+
+def test_supabase_storage_headers_for_legacy_service_role_jwt():
+    legacy_key = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.fake.payload"
+    storage = SupabaseStorage(
+        supabase_url="https://demo.supabase.co",
+        service_role_key=legacy_key,
+        bucket="medicue-private",
+    )
+    headers = storage._headers()
+    assert headers["apikey"] == legacy_key
+    assert headers["Authorization"] == f"Bearer {legacy_key}"
