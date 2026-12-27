@@ -7,10 +7,12 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import require_role
 from app.core.config import settings
 from app.core.database import get_db
-from app.models.user import KnowledgeDocument
+from app.models.user import KnowledgeDocument, User
 from app.schemas.auth import (
+    ErrorResponse,
     KnowledgeDocumentCreateRequest,
     KnowledgeDocumentResponse,
 )
@@ -97,9 +99,11 @@ async def create_knowledge_document(
 @router.get(
     "/knowledge/documents",
     response_model=list[KnowledgeDocumentResponse],
+    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}},
 )
 async def list_knowledge_documents(
     active: bool = Query(default=True),
+    current_user: User = Depends(require_role(["patient", "doctor"])),
     db: AsyncSession = Depends(get_db),
 ):
     result = await db.execute(
@@ -113,9 +117,11 @@ async def list_knowledge_documents(
 @router.get(
     "/knowledge/documents/{document_id}",
     response_model=KnowledgeDocumentResponse,
+    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
 )
 async def get_knowledge_document(
     document_id: str,
+    current_user: User = Depends(require_role(["patient", "doctor"])),
     db: AsyncSession = Depends(get_db),
 ):
     try:

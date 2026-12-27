@@ -25,7 +25,7 @@ import {
 import { ROUTES } from "@/lib/navigation/routes";
 import {
   useDoctorCaseDetail,
-  useSubmitDoctorCaseAction,
+  useUpdateCaseStatus,
 } from "@/lib/queries/useDoctorPortal";
 import {
   doctorReportSchema,
@@ -44,19 +44,17 @@ function DoctorCaseDetailContent() {
     refetch,
   } = useDoctorCaseDetail(caseId);
 
-  const actionMutation = useSubmitDoctorCaseAction();
+  const actionMutation = useUpdateCaseStatus();
   const [confirmAction, setConfirmAction] = useState<
     "approve_and_sign" | "reject" | null
   >(null);
-  const [pendingReportValues, setPendingReportValues] =
-    useState<DoctorReportInput | null>(null);
 
   const {
     register,
     handleSubmit,
-    getValues,
     reset,
     trigger,
+    watch,
     formState: { errors },
   } = useForm<DoctorReportInput>({
     resolver: zodResolver(doctorReportSchema),
@@ -69,12 +67,14 @@ function DoctorCaseDetailContent() {
   });
 
   useEffect(() => {
-    if (caseDetail?.doctorNotes) {
-      reset((prev) => ({
-        ...prev,
-        doctorNotes: caseDetail.doctorNotes ?? "",
-      }));
-    }
+    if (!caseDetail) return;
+    reset((prev) => ({
+      ...prev,
+      findings: caseDetail.doctorFindings ?? "",
+      observations: caseDetail.doctorObservations ?? "",
+      doctorNotes: caseDetail.doctorNotes ?? "",
+      signaturePinOrPassphrase: "",
+    }));
   }, [caseDetail, reset]);
 
   const handleSaveDraftOrRequestInfo = async (
@@ -82,28 +82,38 @@ function DoctorCaseDetailContent() {
   ) => {
     const valid = await trigger(["findings", "observations"]);
     if (!valid) return;
+    const values = watch();
     actionMutation.reset();
     actionMutation.mutate({
       caseId,
-      action,
-      report: getValues(),
+      status:
+        action === "save_draft"
+          ? (caseDetail?.status ?? "pending_review")
+          : "needs_info",
+      findings: values.findings,
+      observations: values.observations,
+      doctorNotes: values.doctorNotes,
     });
   };
 
   const handleOpenConfirm = (action: "approve_and_sign" | "reject") => {
-    handleSubmit((values) => {
-      setPendingReportValues(values);
+    handleSubmit(() => {
       setConfirmAction(action);
     })();
   };
 
   const executeConfirmedAction = () => {
-    if (!confirmAction || !pendingReportValues) return;
+    if (!confirmAction) return;
     actionMutation.reset();
+    const values = watch();
     actionMutation.mutate({
       caseId,
-      action: confirmAction,
-      report: pendingReportValues,
+      status:
+        confirmAction === "approve_and_sign" ? "verified" : "rejected",
+      findings: values.findings,
+      observations: values.observations,
+      doctorNotes: values.doctorNotes,
+      signaturePinOrPassphrase: values.signaturePinOrPassphrase,
     });
     setConfirmAction(null);
   };
@@ -150,8 +160,7 @@ function DoctorCaseDetailContent() {
           <CardContent>
             <EmptyState
               title="No Case Data Returned"
-              description="Uploaded patient X-rays, AI preliminary findings, prior scan history, and report verification controls will load once connected to Saniya's backend."
-              backendNote="TODO(backend): Connect GET /doctor/cases/:id and POST /doctor/cases/:id/review"
+              description="This case could not be retrieved. It may have been removed or is no longer assigned to you."
               action={
                 <Link href={ROUTES.doctor.pendingCases}>
                   <Button variant="primary">Return to Pending Cases</Button>
@@ -279,8 +288,8 @@ function DoctorCaseDetailContent() {
                     />
 
                     <Input
-                      label="Digital Signature Reference (Placeholder)"
-                      placeholder="Clinician signature token / PIN (TODO(backend))"
+                      label="Signature Reference (Optional)"
+                      placeholder="Enter a signature reference, if required"
                       isMedicalData
                       disabled={actionMutation.isPending}
                       error={errors.signaturePinOrPassphrase?.message}

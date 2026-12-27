@@ -14,6 +14,7 @@ import {
   CardTitle,
   EmptyState,
   Input,
+  Select,
   Spinner,
   Table,
   TableBody,
@@ -22,8 +23,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui";
+import { API_BASE_URL } from "@/lib/api/client";
 import { ROUTES } from "@/lib/navigation/routes";
-import { usePatientReports } from "@/lib/queries/usePatientRecords";
+import {
+  useGeneratePatientReport,
+  usePatientGeneratedReports,
+  usePatientReports,
+  usePatientScans,
+} from "@/lib/queries/usePatientRecords";
 import type { ReportSourceType } from "@/types";
 
 type ReportFilter = "all" | ReportSourceType;
@@ -44,8 +51,40 @@ export default function PatientMedicalReportsPage() {
     error,
     refetch,
   } = usePatientReports();
+  const {
+    data: generatedReports = [],
+    isLoading: isGeneratedLoading,
+    isError: isGeneratedError,
+    error: generatedError,
+    refetch: refetchGenerated,
+  } = usePatientGeneratedReports();
+  const { data: scans = [] } = usePatientScans();
+  const {
+    mutateAsync: generateReport,
+    isPending: isGenerating,
+  } = useGeneratePatientReport();
+  const [selectedScanId, setSelectedScanId] = useState("");
+  const [generateMessage, setGenerateMessage] = useState<string | null>(null);
+  const [generateError, setGenerateError] = useState<string | null>(null);
   const [filter, setFilter] = useState<ReportFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
+
+  const handleGenerateReport = async () => {
+    setGenerateMessage(null);
+    setGenerateError(null);
+    try {
+      const created = await generateReport({
+        reportType: "xray_analysis",
+        sourceRecordId: selectedScanId || undefined,
+      });
+      setGenerateMessage(`Generated report "${created.title}".`);
+      await refetchGenerated();
+    } catch (err) {
+      setGenerateError(
+        err instanceof Error ? err.message : "Failed to generate report.",
+      );
+    }
+  };
 
   const filteredReports = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -117,7 +156,7 @@ export default function PatientMedicalReportsPage() {
               Total Reports
             </p>
             <p className="font-heading text-2xl font-bold text-charcoal mt-1">
-              {reports.length}
+              {reports.length + generatedReports.length}
             </p>
           </CardContent>
         </Card>
@@ -134,14 +173,189 @@ export default function PatientMedicalReportsPage() {
         <Card>
           <CardContent className="p-4">
             <p className="font-medical text-xs uppercase text-charcoal/65">
-              AI Summaries
+              Generated PDFs / AI
             </p>
             <p className="font-heading text-2xl font-bold text-charcoal mt-1">
-              {aiSummaryCount}
+              {generatedReports.length + aiSummaryCount}
             </p>
           </CardContent>
         </Card>
       </div>
+
+      {/* Generated PDF Reports (ReportLab / X-Ray Analysis Reports) */}
+      <Card>
+        <CardHeader>
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+            <div>
+              <CardTitle>Generated PDF Reports</CardTitle>
+              <CardDescription>
+                Structured PDF reports generated from your actual patient
+                profile, scan metadata, and stored 18-pathology AI scores.
+              </CardDescription>
+            </div>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <div className="w-full sm:w-56">
+                <Select
+                  aria-label="Select scan for report generation"
+                  placeholder="All X-ray analyses"
+                  options={scans.map((scan) => ({
+                    value: scan.id,
+                    label: scan.title,
+                  }))}
+                  value={selectedScanId}
+                  onChange={(e) => setSelectedScanId(e.target.value)}
+                />
+              </div>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                isLoading={isGenerating}
+                loadingText="Generating..."
+                onClick={handleGenerateReport}
+              >
+                Generate X-Ray Report
+              </Button>
+            </div>
+          </div>
+        </CardHeader>
+
+        <CardContent className="space-y-4">
+          {generateMessage && (
+            <Alert
+              variant="info"
+              title="Report Generated"
+              action={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setGenerateMessage(null)}
+                >
+                  Close
+                </Button>
+              }
+            >
+              {generateMessage}
+            </Alert>
+          )}
+
+          {generateError && (
+            <Alert
+              variant="alert"
+              title="Unable to Generate Report"
+              action={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setGenerateError(null)}
+                >
+                  Close
+                </Button>
+              }
+            >
+              {generateError}
+            </Alert>
+          )}
+
+          {isGeneratedLoading ? (
+            <div className="py-10 flex items-center justify-center gap-2 text-medical-blue">
+              <Spinner size="md" label="Loading generated reports" />
+              <span className="font-sans text-sm text-charcoal">
+                Loading generated PDF reports...
+              </span>
+            </div>
+          ) : isGeneratedError ? (
+            <Alert
+              variant="alert"
+              title="Unable to Load Generated Reports"
+              action={
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={() => refetchGenerated()}
+                >
+                  Retry
+                </Button>
+              }
+            >
+              {generatedError.message}
+            </Alert>
+          ) : generatedReports.length === 0 ? (
+            <EmptyState
+              title="No Generated PDF Reports Yet"
+              description="Reports are automatically created when an X-ray AI analysis completes, or you can generate one using the button above."
+            />
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Report Title</TableHead>
+                  <TableHead>Type</TableHead>
+                  <TableHead>Created</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {generatedReports.map((report) => {
+                  const viewHref = report.downloadUrl
+                    ? `${API_BASE_URL}${report.downloadUrl}?inline=true`
+                    : null;
+                  const downloadHref = report.downloadUrl
+                    ? `${API_BASE_URL}${report.downloadUrl}`
+                    : null;
+                  return (
+                    <TableRow key={report.id}>
+                      <TableCell className="font-medium">
+                        {report.title}
+                      </TableCell>
+                      <TableCell className="font-medical text-xs">
+                        {report.reportType.replace(/_/g, " ")}
+                      </TableCell>
+                      <TableCell className="font-medical text-xs">
+                        {report.generatedAt}
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          variant={
+                            report.generationStatus === "completed"
+                              ? "solid-primary"
+                              : "info"
+                          }
+                        >
+                          {report.generationStatus}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {viewHref && (
+                            <a
+                              href={viewHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              <Button variant="secondary" size="sm">
+                                View PDF
+                              </Button>
+                            </a>
+                          )}
+                          {downloadHref && (
+                            <a href={downloadHref} download>
+                              <Button variant="outline" size="sm">
+                                Download PDF
+                              </Button>
+                            </a>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -247,13 +461,8 @@ export default function PatientMedicalReportsPage() {
                 }
                 description={
                   reports.length === 0
-                    ? "Uploaded reports, AI-assisted summaries, and doctor-verified reports will appear here once connected to the backend."
+                    ? "You do not have any medical reports available yet."
                     : "Try clearing your search or switching the source filter."
-                }
-                backendNote={
-                  reports.length === 0
-                    ? "TODO(backend): Connect GET /patient/reports via TanStack Query in Phase 12"
-                    : undefined
                 }
                 action={
                   reports.length === 0 ? (

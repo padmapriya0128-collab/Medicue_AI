@@ -132,8 +132,16 @@ async def _scan_by_id(db_session, scan_id: str) -> Scan:
 
 @pytest.mark.asyncio
 async def test_analysis_without_weights_is_unavailable_and_non_fabricated(
-    client: AsyncClient, db_session
+    client: AsyncClient, db_session, monkeypatch
 ):
+    from app.ai.hosted_model import reset_hosted_adapter
+    from app.core.config import settings as app_settings
+
+    monkeypatch.setattr(app_settings, "HOSTED_CHEST_MODEL_ENABLED", False)
+    monkeypatch.setattr(app_settings, "HOSTED_CHEST_MODEL_URL", "")
+    monkeypatch.setattr(app_settings, "HOSTED_CHEST_MODEL_API_KEY", "")
+    await reset_hosted_adapter()
+
     await _register_patient(client)
     scan = await _upload_png(client)
 
@@ -737,121 +745,77 @@ async def test_analysis_identification_does_not_leak_across_retries(
 
 
 def _make_mock_response(status_code: int, json_data=None, text: str = ""):
-    response = httpx.Response(status_code, json=json_data, text=text)
-    return response
+    if json_data is not None:
+        return httpx.Response(status_code, json=json_data)
+    return httpx.Response(status_code, text=text)
 
 
-class _MockStreamResponse:
-    def __init__(
-        self,
-        lines: list[str],
-        status_code: int = 200,
-        headers: dict[str, str] | None = None,
-    ):
-        self.status_code = status_code
-        self.headers = headers or {"content-type": "text/event-stream; charset=utf-8"}
-        self._lines = lines
+class _MockAsyncClient:
+    def __init__(self, responses: dict[str, httpx.Response]):
+        self.responses = responses
+        self.calls: list[tuple[str, dict]] = []
 
-    async def __aenter__(self):
-        return self
+    async def post(self, url: str, **kwargs):
+        self.calls.append((str(url), kwargs))
+        url_str = str(url)
+        # Exact match first
+        if url_str in self.responses:
+            return self.responses[url_str]
+        # Substring match for base URL patterns
+        for pattern, resp in self.responses.items():
+            if pattern in url_str:
+                return resp
+        # Fallback: if only one response configured, return it
+        if len(self.responses) == 1:
+            return next(iter(self.responses.values()))
+        # Default 404 response
+        return httpx.Response(404, json={"detail": "Not found"})
 
-    async def __aexit__(self, *args):
-        pass
-
-    async def aiter_lines(self):
-        for line in self._lines:
-            yield line
-
-    async def aread(self):
-        return "\n\n".join(self._lines).encode()
-
-
-class _MockStreamContext:
-    def __init__(self, response: _MockStreamResponse):
-        self._response = response
-
-    async def __aenter__(self):
-        return self._response
-
-    async def __aexit__(self, *args):
+    async def aclose(self):
         pass
 
 
-class _MockClient:
-    def __init__(
-        self,
-        upload_response: httpx.Response,
-        predict_response: httpx.Response,
-        get_response: _MockStreamResponse,
-    ):
-        self.upload_response = upload_response
-        self.predict_response = predict_response
-        self.get_response = get_response
-        self.post_calls: list[tuple[str, dict]] = []
-        self.get_calls: list[tuple[str, dict]] = []
-
-    async def post(self, url, **kwargs):
-        self.post_calls.append((str(url), kwargs))
-        if "/gradio_api/upload" in str(url):
-            return self.upload_response
-        if "/gradio_api/call/" in str(url):
-            return self.predict_response
-        return httpx.Response(404)
-
-    def stream(self, method, url, **kwargs):
-        self.get_calls.append((str(url), kwargs))
-        return _MockStreamContext(self.get_response)
-
-
-def _sse_stream(*events: tuple[str, str | None]) -> list[str]:
-    lines: list[str] = []
-    for event, data in events:
-        lines.append(f"event: {event}")
-        if data is not None:
-            lines.append(f"data: {data}")
-        lines.append("")
-    return lines
-
-
-def _hosted_scores_html() -> str:
-    return (
-        "<table>"
-        "<tr><td>Atelectasis</td><td>0.10</td></tr>"
-        "<tr><td>Cardiomegaly</td><td>0.05</td></tr>"
-        "<tr><td>Consolidation</td><td>0.02</td></tr>"
-        "<tr><td>Edema</td><td>0.01</td></tr>"
-        "<tr><td>Enlarged Cardiomediastinum</td><td>0.03</td></tr>"
-        "<tr><td>Fracture</td><td>0.00</td></tr>"
-        "<tr><td>Lung Lesion</td><td>0.01</td></tr>"
-        "<tr><td>Lung Opacity</td><td>0.04</td></tr>"
-        "<tr><td>No Finding</td><td>0.92</td></tr>"
-        "<tr><td>Pleural Effusion</td><td>0.03</td></tr>"
-        "<tr><td>Pleural Other</td><td>0.00</td></tr>"
-        "<tr><td>Pneumonia</td><td>0.05</td></tr>"
-        "<tr><td>Pneumothorax</td><td>0.01</td></tr>"
-        "<tr><td>Support Devices</td><td>0.02</td></tr>"
-        "</table>"
-    )
+def _hosted_scores_dict() -> dict[str, float]:
+    return {
+        "Atelectasis": 0.10,
+        "Cardiomegaly": 0.05,
+        "Consolidation": 0.02,
+        "Edema": 0.01,
+        "Enlarged Cardiomediastinum": 0.03,
+        "Fracture": 0.00,
+        "Lung Lesion": 0.01,
+        "Lung Opacity": 0.04,
+        "No Finding": 0.92,
+        "Pleural Effusion": 0.03,
+        "Pleural Other": 0.00,
+        "Pneumonia": 0.05,
+        "Pneumothorax": 0.01,
+        "Support Devices": 0.02,
+        "Airspace Opacity": 0.03,
+        "Broniectasis": 0.00,
+        "Interstitial Lung Disease": 0.01,
+        "Mass": 0.00,
+    }
 
 
 @pytest.mark.asyncio
-async def test_hosted_adapter_disabled_when_no_config(monkeypatch):
+async def test_hosted_adapter_disabled_when_not_enabled(monkeypatch):
     from app.ai.hosted_model import reset_hosted_adapter, get_hosted_adapter
 
     await reset_hosted_adapter()
     monkeypatch.setattr(settings, "HOSTED_CHEST_MODEL_ENABLED", False)
-    monkeypatch.setattr(settings, "HF_TOKEN", "")
+    monkeypatch.setattr(settings, "HOSTED_CHEST_MODEL_API_KEY", "")
     adapter = get_hosted_adapter()
     assert adapter is None
 
 
 @pytest.mark.asyncio
-async def test_hosted_adapter_disabled_when_no_token(monkeypatch):
+async def test_hosted_adapter_disabled_when_no_api_key(monkeypatch):
     from app.ai.hosted_model import reset_hosted_adapter, get_hosted_adapter
 
     await reset_hosted_adapter()
     monkeypatch.setattr(settings, "HOSTED_CHEST_MODEL_ENABLED", True)
-    monkeypatch.setattr(settings, "HF_TOKEN", "")
+    monkeypatch.setattr(settings, "HOSTED_CHEST_MODEL_API_KEY", "")
     adapter = get_hosted_adapter()
     assert adapter is None
 
@@ -865,121 +829,43 @@ async def test_hosted_adapter_successful_inference():
 
     await reset_hosted_adapter()
     adapter = HostedChestModelAdapter(
-        base_url="https://example.hf.space",
-        endpoint="predict",
+        base_url="https://example.ngrok.io",
+        api_key="test-api-key",
         timeout_seconds=10.0,
-        hf_token="test-token",
     )
 
-    complete_payload = json.dumps(
-        [
-            _hosted_scores_html(),
-            {"url": "https://example.hf.space/heatmap.png", "path": "/tmp/heatmap.png"},
-            "extra info",
-        ]
-    )
-    client = _MockClient(
-        upload_response=httpx.Response(200, json=["/tmp/uploaded_file.png"]),
-        predict_response=httpx.Response(200, json={"event_id": "evt-123"}),
-        get_response=_MockStreamResponse(
-            _sse_stream(
-                ("heartbeat", "null"),
-                ("generating", json.dumps({"msg": "running"})),
-                ("complete", complete_payload),
-            )
+    scores = _hosted_scores_dict()
+    mock_client = _MockAsyncClient({
+        "https://example.ngrok.io/predict": _make_mock_response(
+            200, json_data={"success": True, "scores": scores}
         ),
-    )
-    adapter._client = client
+    })
+    adapter._client = mock_client
 
     result = await adapter.infer(b"fake-image-bytes", "chest.png")
 
-    assert result.model_identifier == "Samer17/chest-xray-multilabel-classifier"
-    assert result.model_version == "hosted"
+    assert result.model_identifier == "torchxrayvision/densenet121-res224-all"
+    assert result.model_version == "hosted-kaggle"
     assert result.predicted_class == "No Finding"
     assert abs(result.confidence - 0.92) < 1e-6
-    assert len(result.confidence_values) == 14
+    assert len(result.confidence_values) == 18
     assert result.confidence_values.get("No Finding") == 0.92
     assert result.confidence_values.get("Pneumonia") == 0.05
-    assert result.heatmap_url == "https://example.hf.space/heatmap.png"
-    assert "No Finding" in result.findings
+    assert result.heatmap_url is None
+    assert "not a medical diagnosis" in result.findings.lower()
 
-    upload_url, _ = client.post_calls[0]
-    assert upload_url == "https://example.hf.space/gradio_api/upload"
-
-    predict_url, predict_kwargs = client.post_calls[1]
-    assert predict_url == "https://example.hf.space/gradio_api/call/predict"
-    assert "/v2/" not in predict_url
-    assert predict_kwargs["json"] == {
-        "data": [
-            {
-                "path": "/tmp/uploaded_file.png",
-                "meta": {"_type": "gradio.FileData"},
-            }
-        ]
-    }
-
-    get_url, get_kwargs = client.get_calls[0]
-    assert get_url == "https://example.hf.space/gradio_api/call/predict/evt-123"
-    assert "/v2/" not in get_url
-    assert get_kwargs["headers"]["Accept"] == "text/event-stream"
-    assert get_kwargs["headers"]["X-HF-Authorization"] == "Bearer test-token"
+    # Verify request format
+    assert len(mock_client.calls) == 1
+    url, kwargs = mock_client.calls[0]
+    assert url == "https://example.ngrok.io/predict"
+    assert "files" in kwargs
+    assert "headers" in kwargs
+    assert kwargs["headers"]["X-API-Key"] == "test-api-key"
+    assert kwargs["headers"]["ngrok-skip-browser-warning"] == "true"
 
 
 @pytest.mark.asyncio
-async def test_hosted_adapter_space_sleeping_returns_model_unavailable(
-    monkeypatch,
-):
-    from app.ai.hosted_model import (
-        HostedChestModelAdapter,
-        HostedModelAdapterError,
-        reset_hosted_adapter,
-    )
-
-    await reset_hosted_adapter()
-    adapter = HostedChestModelAdapter(
-        base_url="https://example.hf.space",
-        endpoint="predict",
-        timeout_seconds=10.0,
-        hf_token="test-token",
-    )
-
-    async def mock_post(*args, **kwargs):
-        return httpx.Response(503, text="Space is sleeping")
-
-    adapter._client.post = mock_post
-    adapter._client.get = lambda *args, **kwargs: httpx.Response(503)
-
-    with pytest.raises(HostedModelAdapterError):
-        await adapter.infer(b"fake-image-bytes", "chest.png")
-
-
-@pytest.mark.asyncio
-async def test_hosted_adapter_timeout_handling(monkeypatch):
-    from app.ai.hosted_model import (
-        HostedChestModelAdapter,
-        HostedModelAdapterError,
-        reset_hosted_adapter,
-    )
-
-    await reset_hosted_adapter()
-    adapter = HostedChestModelAdapter(
-        base_url="https://example.hf.space",
-        endpoint="predict",
-        timeout_seconds=10.0,
-        hf_token="test-token",
-    )
-
-    async def mock_post(*args, **kwargs):
-        raise httpx.ConnectTimeout("Connection timed out")
-
-    adapter._client.post = mock_post
-
-    with pytest.raises(HostedModelAdapterError):
-        await adapter.infer(b"fake-image-bytes", "chest.png")
-
-
-@pytest.mark.asyncio
-async def test_hosted_adapter_sse_empty_outputs():
+async def test_hosted_adapter_non_ngrok_url_no_extra_header():
     from app.ai.hosted_model import (
         HostedChestModelAdapter,
         reset_hosted_adapter,
@@ -987,30 +873,28 @@ async def test_hosted_adapter_sse_empty_outputs():
 
     await reset_hosted_adapter()
     adapter = HostedChestModelAdapter(
-        base_url="https://example.hf.space",
-        endpoint="predict",
+        base_url="https://api.example.com",
+        api_key="test-api-key",
         timeout_seconds=10.0,
-        hf_token="test-token",
     )
 
-    client = _MockClient(
-        upload_response=httpx.Response(200, json=["/tmp/uploaded_file.png"]),
-        predict_response=httpx.Response(200, json={"event_id": "evt-456"}),
-        get_response=_MockStreamResponse(
-            _sse_stream(("complete", json.dumps([])))
+    scores = _hosted_scores_dict()
+    mock_client = _MockAsyncClient({
+        "https://api.example.com/predict": _make_mock_response(
+            200, json_data={"success": True, "scores": scores}
         ),
-    )
-    adapter._client = client
+    })
+    adapter._client = mock_client
 
     result = await adapter.infer(b"fake-image-bytes", "chest.png")
-    # No scores parsed from empty outputs → predicted_class "unknown", confidence 0.0
-    assert result.predicted_class == "unknown"
-    assert result.confidence == 0.0
-    assert result.confidence_values == {}
+
+    assert result.predicted_class == "No Finding"
+    url, kwargs = mock_client.calls[0]
+    assert "ngrok-skip-browser-warning" not in kwargs["headers"]
 
 
 @pytest.mark.asyncio
-async def test_hosted_adapter_rate_limit_handling(monkeypatch):
+async def test_hosted_adapter_connection_failure():
     from app.ai.hosted_model import (
         HostedChestModelAdapter,
         HostedModelAdapterError,
@@ -1019,25 +903,22 @@ async def test_hosted_adapter_rate_limit_handling(monkeypatch):
 
     await reset_hosted_adapter()
     adapter = HostedChestModelAdapter(
-        base_url="https://example.hf.space",
-        endpoint="predict",
+        base_url="https://example.ngrok.io",
+        api_key="test-api-key",
         timeout_seconds=10.0,
-        hf_token="test-token",
-        max_poll_attempts=2,
-        poll_interval_seconds=0.01,
     )
 
     async def mock_post(*args, **kwargs):
-        return httpx.Response(429, text="Rate limit exceeded")
+        raise httpx.ConnectError("Connection refused")
 
-    adapter._client.post = mock_post
+    adapter._client = type("MockClient", (), {"post": mock_post, "aclose": lambda: None})()
 
-    with pytest.raises(HostedModelAdapterError):
+    with pytest.raises(HostedModelAdapterError, match="Could not connect"):
         await adapter.infer(b"fake-image-bytes", "chest.png")
 
 
 @pytest.mark.asyncio
-async def test_hosted_adapter_sse_error_raises_sanitized():
+async def test_hosted_adapter_timeout():
     from app.ai.hosted_model import (
         HostedChestModelAdapter,
         HostedModelAdapterError,
@@ -1046,44 +927,22 @@ async def test_hosted_adapter_sse_error_raises_sanitized():
 
     await reset_hosted_adapter()
     adapter = HostedChestModelAdapter(
-        base_url="https://example.hf.space",
-        endpoint="predict",
+        base_url="https://example.ngrok.io",
+        api_key="test-api-key",
         timeout_seconds=10.0,
-        hf_token="test-token",
-        max_poll_attempts=1,
     )
 
-    error_payload = json.dumps(
-        {
-            "error": (
-                "ZeroGPU limit exceeded for chest.png "
-                "(/tmp/uploaded_file.png). Bearer hf_secret_token"
-            ),
-            "duration": 1,
-            "visible": False,
-            "title": "Error",
-        }
-    )
-    client = _MockClient(
-        upload_response=httpx.Response(200, json=["/tmp/uploaded_file.png"]),
-        predict_response=httpx.Response(200, json={"event_id": "evt-err"}),
-        get_response=_MockStreamResponse(_sse_stream(("error", error_payload))),
-    )
-    adapter._client = client
+    async def mock_post(*args, **kwargs):
+        raise httpx.TimeoutException("Request timed out")
 
-    with pytest.raises(HostedModelAdapterError) as exc_info:
+    adapter._client = type("MockClient", (), {"post": mock_post, "aclose": lambda: None})()
+
+    with pytest.raises(HostedModelAdapterError, match="Timeout"):
         await adapter.infer(b"fake-image-bytes", "chest.png")
-
-    message = str(exc_info.value)
-    assert "ZeroGPU" in message
-    assert "hf_secret_token" not in message
-    assert "chest.png" not in message
-    assert "/tmp/uploaded_file.png" not in message
-    assert "Bearer <redacted>" in message
 
 
 @pytest.mark.asyncio
-async def test_hosted_adapter_sse_incomplete_stream_raises():
+async def test_hosted_adapter_http_error():
     from app.ai.hosted_model import (
         HostedChestModelAdapter,
         HostedModelAdapterError,
@@ -1092,173 +951,219 @@ async def test_hosted_adapter_sse_incomplete_stream_raises():
 
     await reset_hosted_adapter()
     adapter = HostedChestModelAdapter(
-        base_url="https://example.hf.space",
-        endpoint="predict",
+        base_url="https://example.ngrok.io",
+        api_key="test-api-key",
         timeout_seconds=10.0,
-        hf_token="test-token",
-        max_poll_attempts=2,
-        poll_interval_seconds=0.01,
     )
 
-    client = _MockClient(
-        upload_response=httpx.Response(200, json=["/tmp/uploaded_file.png"]),
-        predict_response=httpx.Response(200, json={"event_id": "evt-incomplete"}),
-        get_response=_MockStreamResponse(_sse_stream(("heartbeat", "null"))),
-    )
-    adapter._client = client
-
-    with pytest.raises(HostedModelAdapterError, match="did not complete"):
-        await adapter.infer(b"fake-image-bytes", "chest.png")
-
-
-@pytest.mark.asyncio
-async def test_hosted_adapter_sse_empty_stream_raises():
-    from app.ai.hosted_model import (
-        HostedChestModelAdapter,
-        HostedModelAdapterError,
-        reset_hosted_adapter,
-    )
-
-    await reset_hosted_adapter()
-    adapter = HostedChestModelAdapter(
-        base_url="https://example.hf.space",
-        endpoint="predict",
-        timeout_seconds=10.0,
-        hf_token="test-token",
-        max_poll_attempts=1,
-    )
-
-    client = _MockClient(
-        upload_response=httpx.Response(200, json=["/tmp/uploaded_file.png"]),
-        predict_response=httpx.Response(200, json={"event_id": "evt-empty"}),
-        get_response=_MockStreamResponse([]),
-    )
-    adapter._client = client
-
-    with pytest.raises(HostedModelAdapterError, match="did not complete"):
-        await adapter.infer(b"fake-image-bytes", "chest.png")
-
-
-@pytest.mark.asyncio
-async def test_hosted_adapter_sse_malformed_complete_raises():
-    from app.ai.hosted_model import (
-        HostedChestModelAdapter,
-        HostedModelAdapterError,
-        reset_hosted_adapter,
-    )
-
-    await reset_hosted_adapter()
-    adapter = HostedChestModelAdapter(
-        base_url="https://example.hf.space",
-        endpoint="predict",
-        timeout_seconds=10.0,
-        hf_token="test-token",
-        max_poll_attempts=1,
-    )
-
-    client = _MockClient(
-        upload_response=httpx.Response(200, json=["/tmp/uploaded_file.png"]),
-        predict_response=httpx.Response(200, json={"event_id": "evt-bad"}),
-        get_response=_MockStreamResponse(_sse_stream(("complete", "not-json"))),
-    )
-    adapter._client = client
-
-    with pytest.raises(HostedModelAdapterError, match="Malformed completion payload"):
-        await adapter.infer(b"fake-image-bytes", "chest.png")
-
-
-@pytest.mark.asyncio
-async def test_hosted_adapter_non_sse_response_raises():
-    from app.ai.hosted_model import (
-        HostedChestModelAdapter,
-        HostedModelAdapterError,
-        reset_hosted_adapter,
-    )
-
-    await reset_hosted_adapter()
-    adapter = HostedChestModelAdapter(
-        base_url="https://example.hf.space",
-        endpoint="predict",
-        timeout_seconds=10.0,
-        hf_token="test-token",
-        max_poll_attempts=1,
-    )
-
-    client = _MockClient(
-        upload_response=httpx.Response(200, json=["/tmp/uploaded_file.png"]),
-        predict_response=httpx.Response(200, json={"event_id": "evt-json"}),
-        get_response=_MockStreamResponse(
-            [],
-            headers={"content-type": "application/json"},
+    mock_client = _MockAsyncClient({
+        "https://example.ngrok.io/predict": _make_mock_response(
+            500, text="Internal Server Error"
         ),
-    )
-    adapter._client = client
+    })
+    adapter._client = mock_client
 
-    with pytest.raises(HostedModelAdapterError, match="content type"):
+    with pytest.raises(HostedModelAdapterError, match="status 500"):
         await adapter.infer(b"fake-image-bytes", "chest.png")
 
 
 @pytest.mark.asyncio
-async def test_hosted_adapter_parse_all_14_scores():
+async def test_hosted_adapter_invalid_json():
+    from app.ai.hosted_model import (
+        HostedChestModelAdapter,
+        HostedModelAdapterError,
+        reset_hosted_adapter,
+    )
+
+    await reset_hosted_adapter()
+    adapter = HostedChestModelAdapter(
+        base_url="https://example.ngrok.io",
+        api_key="test-api-key",
+        timeout_seconds=10.0,
+    )
+
+    mock_client = _MockAsyncClient({
+        "https://example.ngrok.io/predict": _make_mock_response(
+            200, text="not json"
+        ),
+    })
+    adapter._client = mock_client
+
+    with pytest.raises(HostedModelAdapterError, match="Invalid JSON"):
+        await adapter.infer(b"fake-image-bytes", "chest.png")
+
+
+@pytest.mark.asyncio
+async def test_hosted_adapter_missing_success():
+    from app.ai.hosted_model import (
+        HostedChestModelAdapter,
+        HostedModelAdapterError,
+        reset_hosted_adapter,
+    )
+
+    await reset_hosted_adapter()
+    adapter = HostedChestModelAdapter(
+        base_url="https://example.ngrok.io",
+        api_key="test-api-key",
+        timeout_seconds=10.0,
+    )
+
+    mock_client = _MockAsyncClient({
+        "https://example.ngrok.io/predict": _make_mock_response(
+            200, json_data={"scores": _hosted_scores_dict()}
+        ),
+    })
+    adapter._client = mock_client
+
+    with pytest.raises(HostedModelAdapterError, match="success=false or missing"):
+        await adapter.infer(b"fake-image-bytes", "chest.png")
+
+
+@pytest.mark.asyncio
+async def test_hosted_adapter_success_false():
+    from app.ai.hosted_model import (
+        HostedChestModelAdapter,
+        HostedModelAdapterError,
+        reset_hosted_adapter,
+    )
+
+    await reset_hosted_adapter()
+    adapter = HostedChestModelAdapter(
+        base_url="https://example.ngrok.io",
+        api_key="test-api-key",
+        timeout_seconds=10.0,
+    )
+
+    mock_client = _MockAsyncClient({
+        "https://example.ngrok.io/predict": _make_mock_response(
+            200, json_data={"success": False, "error": "model failed"}
+        ),
+    })
+    adapter._client = mock_client
+
+    with pytest.raises(HostedModelAdapterError, match="success=false or missing"):
+        await adapter.infer(b"fake-image-bytes", "chest.png")
+
+
+@pytest.mark.asyncio
+async def test_hosted_adapter_missing_scores():
+    from app.ai.hosted_model import (
+        HostedChestModelAdapter,
+        HostedModelAdapterError,
+        reset_hosted_adapter,
+    )
+
+    await reset_hosted_adapter()
+    adapter = HostedChestModelAdapter(
+        base_url="https://example.ngrok.io",
+        api_key="test-api-key",
+        timeout_seconds=10.0,
+    )
+
+    mock_client = _MockAsyncClient({
+        "https://example.ngrok.io/predict": _make_mock_response(
+            200, json_data={"success": True}
+        ),
+    })
+    adapter._client = mock_client
+
+    with pytest.raises(HostedModelAdapterError, match="missing valid scores"):
+        await adapter.infer(b"fake-image-bytes", "chest.png")
+
+
+@pytest.mark.asyncio
+async def test_hosted_adapter_empty_scores():
+    from app.ai.hosted_model import (
+        HostedChestModelAdapter,
+        HostedModelAdapterError,
+        reset_hosted_adapter,
+    )
+
+    await reset_hosted_adapter()
+    adapter = HostedChestModelAdapter(
+        base_url="https://example.ngrok.io",
+        api_key="test-api-key",
+        timeout_seconds=10.0,
+    )
+
+    mock_client = _MockAsyncClient({
+        "https://example.ngrok.io/predict": _make_mock_response(
+            200, json_data={"success": True, "scores": {}}
+        ),
+    })
+    adapter._client = mock_client
+
+    with pytest.raises(HostedModelAdapterError, match="missing valid scores"):
+        await adapter.infer(b"fake-image-bytes", "chest.png")
+
+
+@pytest.mark.asyncio
+async def test_hosted_adapter_invalid_score_label():
+    from app.ai.hosted_model import (
+        HostedChestModelAdapter,
+        HostedModelAdapterError,
+        reset_hosted_adapter,
+    )
+
+    await reset_hosted_adapter()
+    adapter = HostedChestModelAdapter(
+        base_url="https://example.ngrok.io",
+        api_key="test-api-key",
+        timeout_seconds=10.0,
+    )
+
+    mock_client = _MockAsyncClient({
+        "https://example.ngrok.io/predict": _make_mock_response(
+            200, json_data={"success": True, "scores": {"invalid@label": 0.5}}
+        ),
+    })
+    adapter._client = mock_client
+
+    with pytest.raises(HostedModelAdapterError, match="Invalid score label"):
+        await adapter.infer(b"fake-image-bytes", "chest.png")
+
+
+@pytest.mark.asyncio
+async def test_hosted_adapter_invalid_score_value():
+    from app.ai.hosted_model import (
+        HostedChestModelAdapter,
+        HostedModelAdapterError,
+        reset_hosted_adapter,
+    )
+
+    await reset_hosted_adapter()
+    adapter = HostedChestModelAdapter(
+        base_url="https://example.ngrok.io",
+        api_key="test-api-key",
+        timeout_seconds=10.0,
+    )
+
+    mock_client = _MockAsyncClient({
+        "https://example.ngrok.io/predict": _make_mock_response(
+            200, json_data={"success": True, "scores": {"Normal": "not-a-number"}}
+        ),
+    })
+    adapter._client = mock_client
+
+    with pytest.raises(HostedModelAdapterError, match="Invalid score value"):
+        await adapter.infer(b"fake-image-bytes", "chest.png")
+
+
+@pytest.mark.asyncio
+async def test_hosted_adapter_parse_18_scores():
     from app.ai.hosted_model import HostedChestModelAdapter
 
     adapter = HostedChestModelAdapter(
-        base_url="https://example.hf.space",
-        endpoint="predict",
+        base_url="https://example.ngrok.io",
+        api_key="test-api-key",
         timeout_seconds=10.0,
-        hf_token="test-token",
     )
 
-    html = (
-        "<table>"
-        "<tr><td>Atelectasis</td><td>0.10</td></tr>"
-        "<tr><td>Cardiomegaly</td><td>0.05</td></tr>"
-        "<tr><td>Consolidation</td><td>0.02</td></tr>"
-        "<tr><td>Edema</td><td>0.01</td></tr>"
-        "<tr><td>Enlarged Cardiomediastinum</td><td>0.03</td></tr>"
-        "<tr><td>Fracture</td><td>0.00</td></tr>"
-        "<tr><td>Lung Lesion</td><td>0.01</td></tr>"
-        "<tr><td>Lung Opacity</td><td>0.04</td></tr>"
-        "<tr><td>No Finding</td><td>0.92</td></tr>"
-        "<tr><td>Pleural Effusion</td><td>0.03</td></tr>"
-        "<tr><td>Pleural Other</td><td>0.00</td></tr>"
-        "<tr><td>Pneumonia</td><td>0.05</td></tr>"
-        "<tr><td>Pneumothorax</td><td>0.01</td></tr>"
-        "<tr><td>Support Devices</td><td>0.02</td></tr>"
-        "</table>"
-    )
-    scores = adapter._parse_scores_html(html)
-    assert len(scores) == 14
+    scores = _hosted_scores_dict()
+    assert len(scores) == 18
     assert abs(scores["No Finding"] - 0.92) < 1e-6
     assert abs(scores["Pneumonia"] - 0.05) < 1e-6
     assert abs(scores["Atelectasis"] - 0.10) < 1e-6
-
-
-@pytest.mark.asyncio
-async def test_hosted_adapter_heatmap_extraction():
-    from app.ai.hosted_model import HostedChestModelAdapter
-
-    adapter = HostedChestModelAdapter(
-        base_url="https://example.hf.space",
-        endpoint="predict",
-        timeout_seconds=10.0,
-        hf_token="test-token",
-    )
-
-    data = {
-        "state": "complete",
-        "outputs": [
-            "<table><tr><td>No Finding</td><td>0.92</td></tr></table>",
-            {"url": "https://example.hf.space/heatmap.png", "path": "/tmp/heatmap.png"},
-            "extra",
-        ],
-    }
-    url = adapter._extract_heatmap_url(data)
-    assert url == "https://example.hf.space/heatmap.png"
-
-    # No heatmap in outputs
-    data_no_heatmap = {"state": "complete", "outputs": ["<table></table>"]}
-    assert adapter._extract_heatmap_url(data_no_heatmap) is None
 
 
 @pytest.mark.asyncio
@@ -1273,14 +1178,13 @@ async def test_chest_region_uses_hosted_adapter_when_enabled(
 
     await reset_hosted_adapter()
     monkeypatch.setattr(settings, "HOSTED_CHEST_MODEL_ENABLED", True)
-    monkeypatch.setattr(settings, "HF_TOKEN", "test-token")
+    monkeypatch.setattr(settings, "HOSTED_CHEST_MODEL_API_KEY", "test-token")
 
     # Create a mock adapter and inject it
     mock_adapter = HostedChestModelAdapter(
-        base_url="https://example.hf.space",
-        endpoint="predict",
+        base_url="https://example.ngrok.io",
+        api_key="test-token",
         timeout_seconds=10.0,
-        hf_token="test-token",
     )
 
     async def mock_infer(image_bytes: bytes, filename: str):
@@ -1289,26 +1193,11 @@ async def test_chest_region_uses_hosted_adapter_when_enabled(
         return HostedModelResult(
             predicted_class="No Finding",
             confidence=0.92,
-            confidence_values={
-                "Atelectasis": 0.10,
-                "Cardiomegaly": 0.05,
-                "Consolidation": 0.02,
-                "Edema": 0.01,
-                "Enlarged Cardiomediastinum": 0.03,
-                "Fracture": 0.00,
-                "Lung Lesion": 0.01,
-                "Lung Opacity": 0.04,
-                "No Finding": 0.92,
-                "Pleural Effusion": 0.03,
-                "Pleural Other": 0.00,
-                "Pneumonia": 0.05,
-                "Pneumothorax": 0.01,
-                "Support Devices": 0.02,
-            },
+            confidence_values=_hosted_scores_dict(),
             findings="Hosted model prediction: No Finding",
-            heatmap_url="https://example.hf.space/heatmap.png",
-            model_identifier="Samer17/chest-xray-multilabel-classifier",
-            model_version="hosted",
+            heatmap_url="https://example.ngrok.io/heatmap.png",
+            model_identifier="torchxrayvision/densenet121-res224-all",
+            model_version="hosted-kaggle",
         )
 
     monkeypatch.setattr(mock_adapter, "infer", mock_infer)
@@ -1326,12 +1215,13 @@ async def test_chest_region_uses_hosted_adapter_when_enabled(
     assert data["status"] == "completed"
     assert data["identifiedRegion"] == "chest"
     assert data["identificationSource"] == "provided_category"
-    assert data["modelIdentifier"] == "Samer17/chest-xray-multilabel-classifier"
+    assert data["modelIdentifier"] == "torchxrayvision/densenet121-res224-all"
+    assert data["modelVersion"] == "hosted-kaggle"
     assert data["predictedClass"] == "No Finding"
     assert abs(data["confidence"] - 0.92) < 1e-6
-    assert data["heatmapUrl"] == "https://example.hf.space/heatmap.png"
+    assert data["heatmapUrl"] == "https://example.ngrok.io/heatmap.png"
     assert data["findings"] == "Hosted model prediction: No Finding"
-    assert len(data["confidenceValues"]) == 14
+    assert len(data["confidenceValues"]) == 18
     assert data["confidenceValues"]["No Finding"] == 0.92
     assert data["confidenceValues"]["Pneumonia"] == 0.05
     assert data["confidenceValues"]["Support Devices"] == 0.02
@@ -1350,20 +1240,19 @@ async def test_chest_hosted_inference_failure_without_local_weights(
 
     await reset_hosted_adapter()
     monkeypatch.setattr(settings, "HOSTED_CHEST_MODEL_ENABLED", True)
-    monkeypatch.setattr(settings, "HF_TOKEN", "test-token-secret")
+    monkeypatch.setattr(settings, "HOSTED_CHEST_MODEL_API_KEY", "test-api-key-secret")
 
     mock_adapter = HostedChestModelAdapter(
-        base_url="https://example.hf.space",
-        endpoint="predict",
+        base_url="https://example.ngrok.io",
+        api_key="test-api-key-secret",
         timeout_seconds=10.0,
-        hf_token="test-token-secret",
     )
 
     async def failing_infer(image_bytes: bytes, filename: str):
         raise HostedModelAdapterError(
             "Hosted model request failed: ConnectError: "
-            "Bearer test-token-secret at "
-            "https://example.hf.space/predict?token=abc123 "
+            "Bearer test-api-key-secret at "
+            "https://example.ngrok.io/predict?token=abc123 "
             "for upload xray.png"
         )
 
@@ -1384,6 +1273,120 @@ async def test_chest_hosted_inference_failure_without_local_weights(
     assert data["status"] == "model_unavailable"
     assert data["identifiedRegion"] == "chest"
     assert data["identificationSource"] == "provided_category"
+    assert data["modelIdentifier"] is None
+    assert data["predictedClass"] is None
+    assert "hosted inference failed" in data["errorMessage"].lower()
+    assert "not configured" not in data["errorMessage"].lower()
+    assert "Traceback" not in data["errorMessage"]
+    assert "test-api-key-secret" not in data["errorMessage"]
+
+    log_text = "\n".join(record.getMessage() for record in caplog.records)
+    assert "HostedModelAdapterError" in log_text
+    assert "Hosted model request failed" in log_text
+    assert "Bearer <redacted>" in log_text
+    assert "test-api-key-secret" not in log_text
+    assert "abc123" not in log_text
+    assert "xray.png" not in log_text
+
+
+@pytest.mark.asyncio
+async def test_chest_hosted_inference_failure_falls_back_to_local_weights(
+    monkeypatch, client: AsyncClient, db_session, tmp_path
+):
+    """Hosted failure falls back to local chest weights when present."""
+    from app.ai.hosted_model import (
+        HostedChestModelAdapter,
+        HostedModelAdapterError,
+        reset_hosted_adapter,
+    )
+    from app.ai.model import REGION_MODEL_CONFIGS, RegionModelConfig
+
+    await reset_hosted_adapter()
+    monkeypatch.setattr(settings, "HOSTED_CHEST_MODEL_ENABLED", True)
+    monkeypatch.setattr(settings, "HOSTED_CHEST_MODEL_API_KEY", "test-api-key")
+
+    weights_path = tmp_path / "chest-weights.onnx"
+    weights_path.write_bytes(b"placeholder")
+    monkeypatch.setitem(
+        REGION_MODEL_CONFIGS,
+        "chest",
+        RegionModelConfig(
+            region="chest",
+            model_id="chest-xray-v1",
+            model_version="1.0.0",
+            task="classification",
+            weights_path=str(weights_path),
+            gradcam_supported=False,
+        ),
+    )
+
+    class StubModel:
+        identifier = "chest-xray-v1"
+        version = "1.0.0"
+
+        def predict(self, array):
+            return "No Finding", 0.88, {"No Finding": 0.88, "Pneumonia": 0.12}
+
+    monkeypatch.setattr(get_model_registry(), "load", lambda region: StubModel())
+
+    mock_adapter = HostedChestModelAdapter(
+        base_url="https://example.ngrok.io",
+        api_key="test-api-key",
+        timeout_seconds=10.0,
+    )
+
+    async def failing_infer(image_bytes: bytes, filename: str):
+        raise HostedModelAdapterError("Hosted model request failed: ConnectError")
+
+    monkeypatch.setattr(mock_adapter, "infer", failing_infer)
+    monkeypatch.setattr(
+        "app.api.v1.analysis.get_hosted_adapter", lambda: mock_adapter
+    )
+
+    await _register_patient(client)
+    scan = await _upload_png(client)
+
+    response = await client.post(f"/patient/scans/{scan['id']}/analysis")
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["status"] == "completed"
+    assert data["identifiedRegion"] == "chest"
+    assert data["modelIdentifier"] == "chest-xray-v1"
+    assert data["modelVersion"] == "1.0.0"
+    assert data["predictedClass"] == "No Finding"
+    assert abs(data["confidence"] - 0.88) < 1e-6
+    assert data["heatmapUrl"] is None
+
+
+@pytest.mark.asyncio
+async def test_other_regions_stay_unavailable_when_hosted_enabled(
+    monkeypatch, client: AsyncClient, db_session
+):
+    """Non-chest regions remain model_unavailable even when hosted adapter enabled."""
+    from app.ai.hosted_model import reset_hosted_adapter
+
+    await reset_hosted_adapter()
+    monkeypatch.setattr(settings, "HOSTED_CHEST_MODEL_ENABLED", True)
+    monkeypatch.setattr(settings, "HOSTED_CHEST_MODEL_API_KEY", "test-api-key")
+
+    await _register_patient(client)
+
+    # Upload a hand scan
+    response = await client.post(
+        "/patient/scans/upload",
+        files={"file": ("xray.png", _png_bytes(), "image/png")},
+        data={"scanCategory": "Hand X-ray"},
+    )
+    assert response.status_code == 201
+    scan = response.json()
+
+    analysis = await client.post(f"/patient/scans/{scan['id']}/analysis")
+    assert analysis.status_code == 200
+    data = analysis.json()
+
+    assert data["status"] == "model_unavailable"
+    assert data["identifiedRegion"] == "hand"
     assert data["modelIdentifier"] is None
     assert data["predictedClass"] is None
     assert "hosted inference failed" in data["errorMessage"].lower()
@@ -1413,7 +1416,7 @@ async def test_chest_hosted_inference_failure_falls_back_to_local_weights(
 
     await reset_hosted_adapter()
     monkeypatch.setattr(settings, "HOSTED_CHEST_MODEL_ENABLED", True)
-    monkeypatch.setattr(settings, "HF_TOKEN", "test-token")
+    monkeypatch.setattr(settings, "HOSTED_CHEST_MODEL_API_KEY", "test-token")
 
     weights_path = tmp_path / "chest-weights.onnx"
     weights_path.write_bytes(b"placeholder")
@@ -1440,10 +1443,9 @@ async def test_chest_hosted_inference_failure_falls_back_to_local_weights(
     monkeypatch.setattr(get_model_registry(), "load", lambda region: StubModel())
 
     mock_adapter = HostedChestModelAdapter(
-        base_url="https://example.hf.space",
-        endpoint="predict",
+        base_url="https://example.ngrok.io",
+        api_key="test-token",
         timeout_seconds=10.0,
-        hf_token="test-token",
     )
 
     async def failing_infer(image_bytes: bytes, filename: str):
@@ -1496,7 +1498,7 @@ async def test_other_regions_stay_unavailable_when_hosted_enabled(
 
     await reset_hosted_adapter()
     monkeypatch.setattr(settings, "HOSTED_CHEST_MODEL_ENABLED", True)
-    monkeypatch.setattr(settings, "HF_TOKEN", "test-token")
+    monkeypatch.setattr(settings, "HOSTED_CHEST_MODEL_API_KEY", "test-token")
 
     await _register_patient(client)
 

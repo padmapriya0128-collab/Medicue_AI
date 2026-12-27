@@ -174,13 +174,8 @@ export default function DoctorPendingCasesPage() {
               }
               description={
                 cases.length === 0
-                  ? "Patient X-ray review requests will appear here once connected to Saniya's backend."
+                  ? "No patient cases are awaiting review right now."
                   : "Try clearing your search or switching the status filter."
-              }
-              backendNote={
-                cases.length === 0
-                  ? "TODO(backend): Connect GET /doctor/cases via TanStack Query"
-                  : undefined
               }
               action={
                 cases.length > 0 ? (

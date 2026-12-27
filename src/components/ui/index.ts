@@ -10,6 +10,7 @@ export {
   CardHeader,
   CardTitle,
 } from "./Card";
+export { ChatMarkdown, normalizeChatMarkdown } from "./ChatMarkdown";
 export { DropdownMenu, type DropdownItem } from "./DropdownMenu";
 export { EmptyState } from "./EmptyState";
 export { FileUploadZone, type FileUploadZoneProps } from "./FileUploadZone";

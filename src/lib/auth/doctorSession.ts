@@ -1,49 +1,32 @@
-/**
- * Lightweight client session helper for Doctor Side navigation before
- * backend authentication is connected.
- *
- * TODO(backend): Replace sessionStorage marker with backend-issued auth session /
- * HTTP-only cookies coordinated with Saniya.
- */
+import { apiFetch } from "@/lib/api/client";
 
-const DOCTOR_SESSION_KEY = "medicue_doctor_session";
+/**
+ * Doctor session helpers backed by HTTP-only cookie sessions.
+ * Session state is verified via GET /doctor/auth/me (TanStack Query).
+ * Cookies are HTTP-only and cannot be read directly from JavaScript.
+ */
 
 export interface DoctorSession {
   email: string;
   role: "doctor";
-  signedInAt: string;
 }
 
-export function saveDoctorSession(email: string): void {
-  if (typeof window === "undefined") return;
-  const session: DoctorSession = {
-    email,
-    role: "doctor",
-    signedInAt: new Date().toISOString(),
-  };
-  window.sessionStorage.setItem(DOCTOR_SESSION_KEY, JSON.stringify(session));
-}
-
-export function getDoctorSession(): DoctorSession | null {
-  if (typeof window === "undefined") return null;
-  const raw = window.sessionStorage.getItem(DOCTOR_SESSION_KEY);
-  if (!raw) return null;
+/**
+ * Log out the doctor by calling the backend logout endpoint,
+ * which clears the HTTP-only session cookie.
+ */
+export async function logoutDoctor(): Promise<void> {
   try {
-    const parsed = JSON.parse(raw) as Partial<DoctorSession>;
-    if (parsed.role === "doctor" && typeof parsed.email === "string") {
-      return {
-        email: parsed.email,
-        role: "doctor",
-        signedInAt: parsed.signedInAt ?? "",
-      };
-    }
-    return null;
+    await apiFetch("/doctor/auth/logout", { method: "POST" });
   } catch {
-    return null;
+    // Logout is best-effort; cookie is cleared client-side regardless
   }
 }
 
+/**
+ * Clear any client-side session markers (none stored; cookies are HTTP-only).
+ * Kept for compatibility with shell components.
+ */
 export function clearDoctorSession(): void {
-  if (typeof window === "undefined") return;
-  window.sessionStorage.removeItem(DOCTOR_SESSION_KEY);
+  // No client-side session storage; cookie is HTTP-only
 }

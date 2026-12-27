@@ -162,14 +162,13 @@ export default function PatientFindDoctorsPage() {
           title={
             hasActiveFilters
               ? "No Matching Doctors Found"
-              : "No Doctor Profiles Loaded Yet"
+              : "No Doctor Profiles Found"
           }
           description={
             hasActiveFilters
               ? "No specialists matched your current filters. Try clearing filters or searching another location."
-              : "Nearby specialist listings, availability schedules, and booking links will populate here once connected to Saniya's backend."
+              : "There are no specialist profiles available right now. Please check back later or explore other healthcare resources."
           }
-          backendNote="TODO(backend): Connect GET /patient/doctors via TanStack Query in Phase 12"
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
               {hasActiveFilters && (
@@ -195,7 +194,7 @@ export default function PatientFindDoctorsPage() {
                       {doctor.specialty} · {doctor.experienceYears} yrs exp
                     </CardDescription>
                   </div>
-                  {doctor.rating !== undefined && (
+                  {doctor.rating != null && Number.isFinite(doctor.rating) && (
                     <Badge variant="info">★ {doctor.rating.toFixed(1)}</Badge>
                   )}
                 </div>

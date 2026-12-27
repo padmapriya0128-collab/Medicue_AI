@@ -1,6 +1,6 @@
 import pytest
 from httpx import AsyncClient
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone, timedelta, time
 
 from app.main import app
 from app.core.security import hash_password
@@ -30,7 +30,7 @@ def _future_date(days: int = 7) -> str:
 @pytest.mark.asyncio
 async def test_book_patient_appointment_success(client: AsyncClient, db_session):
     """Test patient can book an appointment with a real doctor."""
-    from app.models.user import User
+    from app.models.user import User, DoctorSchedule
     import uuid
 
     # Create doctor directly in DB
@@ -43,6 +43,21 @@ async def test_book_patient_appointment_success(client: AsyncClient, db_session)
         is_active=True,
     )
     db_session.add(doctor)
+    await db_session.commit()
+
+    # Create schedule for the doctor (Monday 9:00-17:00)
+    future = datetime.now(timezone.utc) + timedelta(days=7)
+    day_of_week = future.weekday()
+    schedule = DoctorSchedule(
+        id=uuid.uuid4(),
+        doctor_id=doctor.id,
+        day_of_week=day_of_week,
+        start_time=time(9, 0),
+        end_time=time(17, 0),
+        slot_duration_minutes=30,
+        is_active=True,
+    )
+    db_session.add(schedule)
     await db_session.commit()
 
     # Register patient via API
@@ -143,7 +158,7 @@ async def test_book_patient_appointment_invalid_consultation_type(client: AsyncC
 @pytest.mark.asyncio
 async def test_appointment_conflict_prevention(client: AsyncClient, db_session):
     """Test that scheduling conflicts are prevented."""
-    from app.models.user import User, Appointment
+    from app.models.user import User, Appointment, DoctorSchedule
     import uuid
 
     # Create doctor user directly
@@ -156,6 +171,21 @@ async def test_appointment_conflict_prevention(client: AsyncClient, db_session):
         is_active=True,
     )
     db_session.add(doctor)
+    await db_session.flush()
+
+    # Create schedule for the doctor
+    future = datetime.now(timezone.utc) + timedelta(days=7)
+    day_of_week = future.weekday()
+    schedule = DoctorSchedule(
+        id=uuid.uuid4(),
+        doctor_id=doctor.id,
+        day_of_week=day_of_week,
+        start_time=time(9, 0),
+        end_time=time(17, 0),
+        slot_duration_minutes=30,
+        is_active=True,
+    )
+    db_session.add(schedule)
     await db_session.flush()
 
     # Create patient user directly
@@ -171,7 +201,6 @@ async def test_appointment_conflict_prevention(client: AsyncClient, db_session):
     await db_session.flush()
 
     # Create an existing appointment
-    future = datetime.now(timezone.utc) + timedelta(days=7)
     existing = Appointment(
         id=uuid.uuid4(),
         patient_id=patient.id,

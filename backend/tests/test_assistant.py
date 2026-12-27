@@ -144,6 +144,9 @@ async def test_ingest_document_and_chunking(client: AsyncClient):
         document = await _ingest_document(client, content)
         assert document["chunkCount"] > 1
 
+        await _register_patient(client)
+        await _login_patient(client)
+
         listed = await client.get("/knowledge/documents")
         assert listed.status_code == 200
         documents = listed.json()
@@ -197,12 +200,11 @@ async def test_ingestion_requires_configured_token(client: AsyncClient):
 async def test_successful_rag_flow_and_citations(client: AsyncClient, fake_llm):
     content = ("Diabetes is a chronic condition that affects blood glucose regulation. " * 6)
     document = await _ingest_document(client, content)
-    chunks = await client.get("/knowledge/documents")
-    assert chunks.status_code == 200
-
     conversation_id = await _login_and_create(
         client, _register_patient, _login_patient
     )
+    chunks = await client.get("/knowledge/documents")
+    assert chunks.status_code == 200
 
     response = await client.post(
         f"/patient/assistant/conversations/{conversation_id}/messages",
@@ -234,7 +236,7 @@ async def test_successful_rag_flow_and_citations(client: AsyncClient, fake_llm):
 
 
 @pytest.mark.asyncio
-async def test_empty_knowledge_base_returns_insufficient_evidence(
+async def test_general_health_question_works_when_knowledge_base_is_empty(
     client: AsyncClient, fake_llm
 ):
     conversation_id = await _login_and_create(
@@ -246,10 +248,48 @@ async def test_empty_knowledge_base_returns_insufficient_evidence(
     )
     assert response.status_code == 201
     body = response.json()
-    assert body["assistantMessage"]["status"] == "insufficient_evidence"
-    assert body["assistantMessage"]["content"]
+    assert body["assistantMessage"]["status"] == "completed"
+    assert body["assistantMessage"]["content"] == fake_llm.response
     assert body["assistantMessage"]["citations"] == []
-    assert len(fake_llm.calls) == 0
+    assert len(fake_llm.calls) == 1
+    assert "What is diabetes?" in fake_llm.calls[0][1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_medicue_app_usage_question_uses_real_app_guide(
+    client: AsyncClient, fake_llm
+):
+    conversation_id = await _login_and_create(
+        client, _register_patient, _login_patient
+    )
+    response = await client.post(
+        f"/patient/assistant/conversations/{conversation_id}/messages",
+        json={"content": "How do I upload or compare my scans?"},
+    )
+    assert response.status_code == 201
+    body = response.json()
+    assert body["assistantMessage"]["status"] == "completed"
+    assert body["assistantMessage"]["citations"] == []
+    assert len(fake_llm.calls) == 1
+    user_content = fake_llm.calls[0][1]["content"]
+    assert "<app_guide>" in user_content
+    assert "/patient/upload-xray" in user_content
+    assert "/patient/compare-scans" in user_content
+    assert "/patient/scan-history" in user_content
+
+
+@pytest.mark.asyncio
+async def test_question_classification_categories():
+    from app.ai.prompt import classify_question
+
+    assert classify_question("How do I upload or compare my scans?") == "app_usage"
+    assert classify_question("Where can I download my medical report?") == "app_usage"
+    assert classify_question("How do I simplify a report?") == "app_usage"
+    assert classify_question("What is blood pressure?") == "general_health"
+    assert classify_question("What does atelectasis mean?") == "report_terminology"
+    assert classify_question("How much sleep and exercise do adults need?") == "wellness"
+    assert classify_question("Should I take antibiotics for my cough?") == "personal_clinical"
+    assert classify_question("What is the weather forecast in Paris?") == "out_of_scope"
 
 
 @pytest.mark.asyncio

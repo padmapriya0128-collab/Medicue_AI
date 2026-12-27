@@ -14,6 +14,8 @@ export interface XrayViewerProps {
   title: string;
   imageUrl?: string | null;
   heatmapUrl?: string | null;
+  showHeatmap?: boolean;
+  onShowHeatmapChange?: (next: boolean) => void;
   imageQuality?: string;
   viewType?: string;
   exposure?: string;
@@ -22,6 +24,7 @@ export interface XrayViewerProps {
   onSelectLocalFile?: (file: File) => void;
   onClearLocalFile?: () => void;
   hasLocalFile?: boolean;
+  uploadRoute?: string;
 }
 
 const ZOOM_STEPS = [1, 1.25, 1.5, 2] as const;
@@ -35,6 +38,8 @@ export function XrayViewer({
   title,
   imageUrl,
   heatmapUrl,
+  showHeatmap: controlledShowHeatmap,
+  onShowHeatmapChange,
   imageQuality,
   viewType,
   exposure,
@@ -43,13 +48,31 @@ export function XrayViewer({
   onSelectLocalFile,
   onClearLocalFile,
   hasLocalFile = false,
+  uploadRoute,
 }: XrayViewerProps) {
   const [zoomIndex, setZoomIndex] = useState(0);
   const [contrastIndex, setContrastIndex] = useState(0);
   const [isInverted, setIsInverted] = useState(false);
-  const [showHeatmap, setShowHeatmap] = useState(false);
+  const [internalShowHeatmap, setInternalShowHeatmap] = useState(false);
   const [isMeasureMode, setIsMeasureMode] = useState(false);
   const [measurePoints, setMeasurePoints] = useState<MeasurePoint[]>([]);
+  // Track which URL failed to load so we clear automatically when the source changes.
+  const [imageErrorUrl, setImageErrorUrl] = useState<string | null>(null);
+  const [heatmapErrorUrl, setHeatmapErrorUrl] = useState<string | null>(null);
+
+  const showHeatmap =
+    controlledShowHeatmap !== undefined
+      ? controlledShowHeatmap
+      : internalShowHeatmap;
+
+  const setShowHeatmap = (next: boolean) => {
+    if (controlledShowHeatmap === undefined) {
+      setInternalShowHeatmap(next);
+    }
+    onShowHeatmapChange?.(next);
+  };
+
+  const toggleHeatmap = () => setShowHeatmap(!showHeatmap);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -57,6 +80,9 @@ export function XrayViewer({
   const zoom = ZOOM_STEPS[zoomIndex];
   const contrast = CONTRAST_STEPS[contrastIndex];
   const hasImage = Boolean(imageUrl);
+  const imageError = imageUrl != null && imageErrorUrl === imageUrl;
+  const heatmapError = heatmapUrl != null && heatmapErrorUrl === heatmapUrl;
+  const hasDisplayableImage = hasImage && !imageError;
 
   const isModified =
     zoomIndex !== 0 ||
@@ -164,7 +190,7 @@ export function XrayViewer({
             ref={stageRef}
             onClick={handleStageClick}
             className={`relative min-h-80 sm:min-h-96 overflow-auto flex items-center justify-center p-4 ${
-              isMeasureMode && hasImage ? "cursor-crosshair" : ""
+              isMeasureMode && hasDisplayableImage ? "cursor-crosshair" : ""
             }`}
           >
             {/* Corner Framing Guides matching MEDICUE AI.pdf */}
@@ -185,12 +211,14 @@ export function XrayViewer({
               className="pointer-events-none absolute bottom-3 right-3 h-5 w-5 border-b-2 border-r-2 border-ice-blue/50"
             />
 
-            {hasImage && imageUrl ? (
+            {hasImage && imageUrl && !imageError ? (
               <div className="relative inline-flex items-center justify-center">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={imageUrl}
                   alt={title}
+                  crossOrigin="use-credentials"
+                  onError={() => setImageErrorUrl(imageUrl)}
                   style={{
                     transform: `scale(${zoom})`,
                     filter: `contrast(${contrast}) invert(${isInverted ? 1 : 0})`,
@@ -198,15 +226,27 @@ export function XrayViewer({
                   className="max-h-80 w-auto object-contain transition-transform duration-150 select-none"
                 />
 
-                {showHeatmap && heatmapUrl && (
+                {showHeatmap && heatmapUrl && !heatmapError && (
                   /* eslint-disable-next-line @next/next/no-img-element */
                   <img
                     src={heatmapUrl}
                     alt="AI attention heatmap overlay"
+                    crossOrigin="use-credentials"
+                    onError={() => setHeatmapErrorUrl(heatmapUrl)}
                     style={{ transform: `scale(${zoom})` }}
                     className="absolute inset-0 h-full w-full object-contain opacity-60 pointer-events-none"
                   />
                 )}
+              </div>
+            ) : hasImage && imageUrl ? (
+              <div className="text-center max-w-sm space-y-3 py-8">
+                <p className="font-heading text-base font-semibold text-clinical-white">
+                  Image Could Not Be Loaded
+                </p>
+                <p className="font-sans text-xs text-ice-blue/80 leading-relaxed">
+                  The image is unavailable or failed to load. No image is being
+                  displayed. Check the scan status or try again later.
+                </p>
               </div>
             ) : (
               <div className="text-center max-w-sm space-y-3 py-8">
@@ -214,9 +254,8 @@ export function XrayViewer({
                   No X-Ray Image Loaded
                 </p>
                 <p className="font-sans text-xs text-ice-blue/80 leading-relaxed">
-                  Select a scan from backend records (Phase 12) or load a local
-                  PNG/JPG X-ray from your device to test Zoom, Contrast, Invert,
-                  and Measure controls.
+                  Load a local PNG/JPG X-ray from your device to test Zoom,
+                  Contrast, Invert, and Measure controls.
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                   {onSelectLocalFile && (
@@ -229,7 +268,7 @@ export function XrayViewer({
                       Load Local X-Ray
                     </Button>
                   )}
-                  <Link href={ROUTES.patient.uploadXray}>
+                  <Link href={uploadRoute ?? ROUTES.patient.uploadXray}>
                     <Button type="button" variant="outline" size="sm">
                       Go to Upload Page
                     </Button>
@@ -273,14 +312,19 @@ export function XrayViewer({
             <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 flex flex-wrap items-center justify-center gap-2">
               {showHeatmap && !heatmapUrl && (
                 <span className="font-medical text-[11px] bg-medical-blue text-clinical-white px-2.5 py-1 rounded border border-clinical-white/25">
-                  AI Overlay On · Awaiting backend heatmap layer (TODO(backend))
+                  AI Overlay On · No heatmap available for this scan
+                </span>
+              )}
+              {showHeatmap && heatmapUrl && heatmapError && (
+                <span className="font-medical text-[11px] bg-medical-red text-clinical-white px-2.5 py-1 rounded border border-clinical-white/25">
+                  AI Overlay On · Heatmap image failed to load
                 </span>
               )}
               {isMeasureMode && (
                 <span className="font-medical text-[11px] bg-charcoal/90 text-clinical-white px-2.5 py-1 rounded border border-ice-blue/40">
                   {measuredPx !== null
                     ? `Measured: ${measuredPx} px (viewport)`
-                    : hasImage
+                    : hasDisplayableImage
                       ? "Measure Mode: Click two points on the scan"
                       : "Measure Mode: Load an image first"}
                 </span>
@@ -300,9 +344,14 @@ export function XrayViewer({
                 {Math.round(contrast * 100)}%
                 {isInverted ? " · Inverted" : ""}
               </span>
-              <span>
+              <button
+                type="button"
+                aria-pressed={showHeatmap}
+                onClick={toggleHeatmap}
+                className="cursor-pointer rounded px-1.5 py-0.5 transition-colors hover:bg-ice-blue/15 hover:text-clinical-white focus:outline-none focus:ring-1 focus:ring-ice-blue/50"
+              >
                 {showHeatmap ? "AI Overlay: On" : "AI Overlay: Off"}
-              </span>
+              </button>
             </div>
           )}
         </div>
@@ -315,7 +364,7 @@ export function XrayViewer({
         >
           <button
             type="button"
-            disabled={!hasImage}
+            disabled={!hasDisplayableImage}
             onClick={() =>
               setZoomIndex((prev) => (prev + 1) % ZOOM_STEPS.length)
             }
@@ -333,7 +382,7 @@ export function XrayViewer({
 
           <button
             type="button"
-            disabled={!hasImage}
+            disabled={!hasDisplayableImage}
             onClick={() =>
               setContrastIndex((prev) => (prev + 1) % CONTRAST_STEPS.length)
             }
@@ -354,7 +403,7 @@ export function XrayViewer({
           <button
             type="button"
             aria-pressed={showHeatmap}
-            onClick={() => setShowHeatmap((prev) => !prev)}
+            onClick={toggleHeatmap}
             className={`px-2 py-2.5 rounded-md border text-center flex flex-col items-center justify-center gap-1 transition-colors duration-150 cursor-pointer ${
               showHeatmap
                 ? "bg-medical-blue text-clinical-white border-medical-blue"
@@ -371,7 +420,7 @@ export function XrayViewer({
 
           <button
             type="button"
-            disabled={!hasImage}
+            disabled={!hasDisplayableImage}
             aria-pressed={isInverted}
             onClick={() => setIsInverted((prev) => !prev)}
             className={`px-2 py-2.5 rounded-md border text-center flex flex-col items-center justify-center gap-1 transition-colors duration-150 cursor-pointer disabled:opacity-45 disabled:pointer-events-none ${
@@ -388,7 +437,7 @@ export function XrayViewer({
 
           <button
             type="button"
-            disabled={!hasImage}
+            disabled={!hasDisplayableImage}
             aria-pressed={isMeasureMode}
             onClick={() => {
               setIsMeasureMode((prev) => !prev);

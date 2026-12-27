@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import React, { useMemo, useState } from "react";
 import { BackButton } from "@/components/layout";
 import {
@@ -22,6 +23,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui";
+import { API_BASE_URL } from "@/lib/api/client";
 import { ROUTES } from "@/lib/navigation/routes";
 import {
   useDoctorAppointments,
@@ -87,6 +89,11 @@ export default function DoctorAppointmentsPage() {
         />
         <div className="flex items-center gap-2">
           <Badge variant="info">Schedule</Badge>
+          <Link href={ROUTES.doctor.availability}>
+            <Button type="button" variant="outline" size="sm">
+              Manage Availability
+            </Button>
+          </Link>
           <Button
             type="button"
             variant="ghost"
@@ -169,18 +176,27 @@ export default function DoctorAppointmentsPage() {
               variant="alert"
               title="Unable to Load Appointments"
               action={
-                <Button variant="danger" size="sm" onClick={() => refetch()}>
-                  Retry
-                </Button>
+                error.status === 403 ? (
+                  <Link href={ROUTES.doctor.login}>
+                    <Button variant="danger" size="sm">
+                      Doctor Sign In
+                    </Button>
+                  </Link>
+                ) : (
+                  <Button variant="danger" size="sm" onClick={() => refetch()}>
+                    Retry
+                  </Button>
+                )
               }
             >
-              {error.message}
+              {error.status === 403
+                ? "Your active browser session does not have doctor permissions. If you signed in as a patient in another tab on the same browser, please sign in as a doctor again (or use a separate browser profile / incognito window for simultaneous testing)."
+                : error.message}
             </Alert>
           ) : filteredAppointments.length === 0 ? (
             <EmptyState
               title="No Appointments Loaded Yet"
-              description="Incoming patient appointment requests and confirmed consultations will appear here once connected to Saniya's backend."
-              backendNote="TODO(backend): Connect GET /doctor/appointments and PATCH /doctor/appointments/:id"
+              description="There are no incoming or confirmed appointments scheduled right now."
             />
           ) : (
             <Table>
@@ -203,9 +219,93 @@ export default function DoctorAppointmentsPage() {
                       <div className="font-medical text-xs text-charcoal/70">
                         {appt.reasonForVisit ?? `ID: ${appt.patientId}`}
                       </div>
+                      {appt.attachedScanId && (
+                        <div className="mt-2.5 rounded-md border border-navy-grey bg-ice-blue/50 p-2.5 space-y-2 max-w-md">
+                          <p className="font-medical text-[10px] font-semibold uppercase tracking-wide text-medical-blue">
+                            Patient&apos;s Attached X-rays
+                          </p>
+                          <div className="flex items-start gap-2.5">
+                            {appt.attachedScanImageAvailable !== false &&
+                            appt.attachedScanImageUrl ? (
+                              <a
+                                href={`${API_BASE_URL}${appt.attachedScanImageUrl}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="shrink-0"
+                              >
+                                {/* Authenticated doctor scan preview */}
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={`${API_BASE_URL}${appt.attachedScanImageUrl}`}
+                                  alt={appt.attachedScanTitle || "Attached X-ray"}
+                                  className="h-14 w-14 rounded object-cover border border-navy-grey bg-charcoal"
+                                />
+                              </a>
+                            ) : (
+                              <div className="h-14 w-14 rounded border border-medical-red/30 bg-medical-red/10 flex items-center justify-center text-[9px] font-medical text-medical-red text-center px-1 shrink-0">
+                                Image Missing
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <p className="font-sans text-xs font-medium text-charcoal truncate">
+                                {appt.attachedScanTitle || "Attached X-Ray"}
+                              </p>
+                              <p className="font-medical text-[11px] text-charcoal/70">
+                                {appt.attachedScanCategory || "chest-xray"}
+                                {appt.attachedScanUploadedAt
+                                  ? ` · Uploaded ${new Date(
+                                      appt.attachedScanUploadedAt,
+                                    ).toLocaleDateString("en-IN", {
+                                      timeZone: "Asia/Kolkata",
+                                      year: "numeric",
+                                      month: "short",
+                                      day: "2-digit",
+                                    })}`
+                                  : ""}
+                              </p>
+                              <p className="font-medical text-[10px] text-charcoal/75">
+                                {appt.attachedScanAiStatus === "completed"
+                                  ? `AI Analysis: ${appt.attachedScanTopFinding || "Completed"}${
+                                      appt.attachedScanAiConfidence != null
+                                        ? ` (${(appt.attachedScanAiConfidence * 100).toFixed(1)}%)`
+                                        : ""
+                                    }`
+                                  : appt.attachedScanAiStatus
+                                    ? `AI Analysis: ${appt.attachedScanAiStatus}`
+                                    : "AI analysis not available yet"}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-2 pt-1">
+                                {appt.attachedScanImageAvailable !== false &&
+                                  appt.attachedScanImageUrl && (
+                                    <a
+                                      href={`${API_BASE_URL}${appt.attachedScanImageUrl}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="text-[11px] font-sans font-medium text-medical-blue hover:underline"
+                                    >
+                                      View Full X-ray
+                                    </a>
+                                  )}
+                                <Link
+                                  href={`${ROUTES.doctor.myXrayAnalysis}?scanId=${encodeURIComponent(appt.attachedScanId)}`}
+                                  className="text-[11px] font-sans font-medium text-medical-blue hover:underline"
+                                >
+                                  View AI Analysis
+                                </Link>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell className="font-medical text-xs">
-                      {appt.date} · {appt.timeSlot}
+                      {new Date(appt.date).toLocaleDateString("en-IN", {
+                        timeZone: "Asia/Kolkata",
+                        year: "numeric",
+                        month: "short",
+                        day: "2-digit",
+                      })}{" "}
+                      · {appt.timeSlot} IST
                     </TableCell>
                     <TableCell className="font-sans text-xs">
                       {appt.consultationType === "in_person"
@@ -230,15 +330,22 @@ export default function DoctorAppointmentsPage() {
                         <Button
                           variant="primary"
                           size="sm"
-                          disabled={actionMutation.isPending}
+                          disabled={
+                            actionMutation.isPending ||
+                            appt.status === "confirmed" ||
+                            appt.status === "cancelled"
+                          }
                           onClick={() => handleAction(appt.id, "accept")}
                         >
-                          Accept
+                          {appt.status === "confirmed" ? "Confirmed" : "Accept"}
                         </Button>
                         <Button
                           variant="outline"
                           size="sm"
-                          disabled={actionMutation.isPending}
+                          disabled={
+                            actionMutation.isPending ||
+                            appt.status === "cancelled"
+                          }
                           onClick={() => {
                             setRescheduleTarget(appt);
                             setNewDate(appt.date);
@@ -250,7 +357,10 @@ export default function DoctorAppointmentsPage() {
                         <Button
                           variant="danger"
                           size="sm"
-                          disabled={actionMutation.isPending}
+                          disabled={
+                            actionMutation.isPending ||
+                            appt.status === "cancelled"
+                          }
                           onClick={() => handleAction(appt.id, "reject")}
                         >
                           Reject

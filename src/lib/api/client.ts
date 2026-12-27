@@ -1,9 +1,7 @@
 /**
  * Central API client boundary for MediCue AI using native browser fetch.
- *
- * TODO(backend): Coordinate base URL (NEXT_PUBLIC_API_BASE_URL), authentication
- * mechanism (HTTP-only cookies or Bearer token header), and JSON error shape
- * with Saniya before connecting live endpoints.
+ * All requests include credentials (HTTP-only session cookies) and JSON handling.
+ * Multipart uploads omit Content-Type so the browser sets the boundary automatically.
  */
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
@@ -43,7 +41,8 @@ async function extractErrorMessage(response: Response): Promise<string> {
 }
 
 /**
- * Standard JSON fetch wrapper for Saniya's backend APIs.
+ * Standard JSON fetch wrapper for MediCue AI backend APIs.
+ * Includes credentials (cookies) on every request.
  */
 export async function apiFetch<T>(
   path: string,
@@ -51,7 +50,7 @@ export async function apiFetch<T>(
 ): Promise<T> {
   if (!API_BASE_URL) {
     throw new ApiClientError(
-      "Backend API base URL is not configured yet (TODO(backend)).",
+      "Backend API base URL is not configured. Set NEXT_PUBLIC_API_BASE_URL in .env.local",
       503,
     );
   }
@@ -84,7 +83,7 @@ export async function apiUpload<T>(
 ): Promise<T> {
   if (!API_BASE_URL) {
     throw new ApiClientError(
-      "Backend API base URL is not configured yet (TODO(backend)).",
+      "Backend API base URL is not configured. Set NEXT_PUBLIC_API_BASE_URL in .env.local",
       503,
     );
   }
@@ -94,6 +93,72 @@ export async function apiUpload<T>(
     credentials: "include",
     ...options,
     body: formData,
+  });
+
+  if (!response.ok) {
+    const errorMessage = await extractErrorMessage(response);
+    throw new ApiClientError(errorMessage, response.status);
+  }
+
+  return (await response.json()) as T;
+}
+
+/**
+ * JSON PATCH request wrapper (for appointment/case status updates).
+ */
+export async function apiPatch<T>(
+  path: string,
+  body: unknown,
+  options?: Omit<RequestInit, "body" | "method">,
+): Promise<T> {
+  if (!API_BASE_URL) {
+    throw new ApiClientError(
+      "Backend API base URL is not configured. Set NEXT_PUBLIC_API_BASE_URL in .env.local",
+      503,
+    );
+  }
+
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "PATCH",
+    credentials: "include",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options?.headers,
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!response.ok) {
+    const errorMessage = await extractErrorMessage(response);
+    throw new ApiClientError(errorMessage, response.status);
+  }
+
+  return (await response.json()) as T;
+}
+
+/**
+ * JSON DELETE request wrapper (for appointment cancellation).
+ */
+export async function apiDelete<T>(
+  path: string,
+  options?: Omit<RequestInit, "body" | "method">,
+): Promise<T> {
+  if (!API_BASE_URL) {
+    throw new ApiClientError(
+      "Backend API base URL is not configured. Set NEXT_PUBLIC_API_BASE_URL in .env.local",
+      503,
+    );
+  }
+
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "DELETE",
+    credentials: "include",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options?.headers,
+    },
   });
 
   if (!response.ok) {

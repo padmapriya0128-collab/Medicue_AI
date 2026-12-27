@@ -28,6 +28,7 @@ export const appointmentBookingSchema = z.object({
     .trim()
     .max(400, "Reason for visit must be 400 characters or fewer.")
     .optional(),
+  attachedScanId: z.string().trim().optional(),
 });
 
 export const communityRegistrationSchema = z.object({

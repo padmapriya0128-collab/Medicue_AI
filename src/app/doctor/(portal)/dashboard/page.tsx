@@ -115,7 +115,7 @@ export default function DoctorDashboardPage() {
       </section>
 
       {/* Quick Navigation */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <Link
           href={ROUTES.doctor.pendingCases}
           className="group rounded-lg border border-navy-grey bg-clinical-white p-5 hover:bg-ice-blue/60 hover:border-medical-blue transition-colors duration-150"
@@ -164,6 +164,23 @@ export default function DoctorDashboardPage() {
           <p className="font-sans text-xs text-charcoal/75 mt-1.5">
             Organize clinical notes, summarize preliminary findings, and review
             terms.
+          </p>
+        </Link>
+
+        <Link
+          href={ROUTES.doctor.availability}
+          className="group rounded-lg border border-navy-grey bg-clinical-white p-5 hover:bg-ice-blue/60 hover:border-medical-blue transition-colors duration-150"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-heading text-base font-semibold text-charcoal group-hover:text-medical-blue inline-flex items-center gap-2">
+              <Icon name="calendar" size={18} className="text-medical-blue" />
+              <span>Manage Availability</span>
+            </h2>
+            <Badge variant="info">Hours</Badge>
+          </div>
+          <p className="font-sans text-xs text-charcoal/75 mt-1.5">
+            Configure weekly working hours, breaks, consultation modes, and
+            unavailable dates.
           </p>
         </Link>
 
@@ -226,8 +243,7 @@ export default function DoctorDashboardPage() {
           ) : cases.length === 0 ? (
             <EmptyState
               title="No Patient Cases Loaded Yet"
-              description="Patient X-ray review requests submitted from the Patient Portal will appear here once connected to Saniya's backend."
-              backendNote="TODO(backend): Connect GET /doctor/cases via TanStack Query"
+              description="There are no patient cases assigned to you or available in your queue right now."
               action={
                 <Link href={ROUTES.doctor.pendingCases}>
                   <Button variant="primary">Go to Pending Cases</Button>

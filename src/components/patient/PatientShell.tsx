@@ -6,30 +6,22 @@ import React, {
   useEffect,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import { AppHeader, CollapsibleSidebar } from "@/components/layout";
-import { Icon } from "@/components/ui";
-import { clearPatientSession, getPatientSession } from "@/lib/auth/patientSession";
+import { Icon, Spinner } from "@/components/ui";
+import { logoutPatient } from "@/lib/auth/patientSession";
 import { PATIENT_NAV_GROUPS } from "@/lib/navigation/patientNav";
 import { ROUTES } from "@/lib/navigation/routes";
+import { usePatientVerifySession } from "@/lib/queries/usePatientAuth";
 
 interface PatientShellProps {
   children: React.ReactNode;
 }
 
-const subscribeNoop = () => () => {};
-
-function usePatientEmail(): string | null {
-  return useSyncExternalStore(
-    subscribeNoop,
-    () => getPatientSession()?.email ?? null,
-    () => null,
-  );
-}
-
 /**
  * Authenticated Patient Side shell:
+ * - Verifies session via HTTP-only cookie (GET /patient/auth/me)
+ * - Redirects to login when session is expired or invalid
  * - #123B70 top header with menu icon, MediCue AI logo, and interactive profile/logout menu
  * - Controlled collapsible sidebar closed by default, displaying only approved Patient categories
  */
@@ -38,7 +30,15 @@ export function PatientShell({ children }: PatientShellProps) {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
-  const patientEmail = usePatientEmail();
+
+  const { data: session, isLoading, isError } = usePatientVerifySession();
+
+  useEffect(() => {
+    if (isLoading) return;
+    if (isError || !session) {
+      router.replace(ROUTES.patient.login);
+    }
+  }, [isLoading, isError, session, router]);
 
   useEffect(() => {
     if (!isProfileOpen) return;
@@ -66,11 +66,42 @@ export function PatientShell({ children }: PatientShellProps) {
     };
   }, [isProfileOpen]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setIsProfileOpen(false);
-    clearPatientSession();
+    await logoutPatient();
     router.push(ROUTES.patient.login);
   };
+
+  if (isLoading || isError || !session) {
+    return (
+      <div className="min-h-screen flex flex-col bg-ice-blue">
+        <div className="h-16 bg-medical-blue border-b border-clinical-white/15 px-4 sm:px-6 flex items-center">
+          <span className="font-heading text-base font-semibold text-clinical-white">
+            MediCue AI
+          </span>
+        </div>
+        <main className="flex-1 flex items-center justify-center px-4 py-12">
+          <div className="flex items-center gap-3 text-medical-blue">
+            <Spinner
+              size="md"
+              label={
+                isLoading
+                  ? "Checking your session"
+                  : "Redirecting to sign in"
+              }
+            />
+            <span className="font-sans text-sm text-charcoal">
+              {isLoading
+                ? "Checking your session..."
+                : "Redirecting to sign in..."}
+            </span>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  const patientEmail = session?.message.match(/for (.+)\./)?.[1] ?? "Patient Account";
 
   return (
     <div className="min-h-screen flex flex-col bg-ice-blue">
@@ -114,7 +145,7 @@ export function PatientShell({ children }: PatientShellProps) {
 
               <span className="hidden sm:flex flex-col items-start leading-tight text-left">
                 <span className="font-sans text-xs font-medium text-clinical-white max-w-40 truncate">
-                  {patientEmail ?? "Patient Account"}
+                  {patientEmail}
                 </span>
                 <span className="font-medical text-[10px] text-ice-blue">
                   Patient Role
@@ -151,12 +182,25 @@ export function PatientShell({ children }: PatientShellProps) {
               >
                 <div className="px-3.5 py-2 border-b border-navy-grey">
                   <p className="font-sans text-xs font-semibold text-charcoal truncate">
-                    {patientEmail ?? "Patient Session"}
+                    {patientEmail}
                   </p>
                   <p className="font-medical text-[11px] text-medical-blue mt-0.5">
                     Patient Portal
                   </p>
                 </div>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsProfileOpen(false);
+                    router.push(ROUTES.patient.profile);
+                  }}
+                  className="w-full px-3.5 py-2 text-left text-sm font-sans text-charcoal hover:bg-ice-blue hover:text-medical-blue active:bg-navy-grey/60 cursor-pointer transition-colors duration-150 flex items-center gap-2.5"
+                >
+                  <Icon name="user-circle" size={16} />
+                  <span>My Profile</span>
+                </button>
 
                 <button
                   type="button"
@@ -176,7 +220,6 @@ export function PatientShell({ children }: PatientShellProps) {
                   role="menuitem"
                   onClick={() => {
                     setIsProfileOpen(false);
-                    clearPatientSession();
                     router.push(ROUTES.home);
                   }}
                   className="w-full px-3.5 py-2 text-left text-sm font-sans text-charcoal hover:bg-ice-blue hover:text-medical-blue active:bg-navy-grey/60 cursor-pointer transition-colors duration-150 flex items-center gap-2.5"

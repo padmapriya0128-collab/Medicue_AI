@@ -6,30 +6,22 @@ import React, {
   useEffect,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import { AppHeader, CollapsibleSidebar } from "@/components/layout";
 import { Icon } from "@/components/ui";
-import { clearDoctorSession, getDoctorSession } from "@/lib/auth/doctorSession";
+import { logoutDoctor } from "@/lib/auth/doctorSession";
 import { DOCTOR_NAV_GROUPS } from "@/lib/navigation/doctorNav";
 import { ROUTES } from "@/lib/navigation/routes";
+import { useDoctorVerifySession } from "@/lib/queries/useDoctorAuth";
 
 interface DoctorShellProps {
   children: React.ReactNode;
 }
 
-const subscribeNoop = () => () => {};
-
-function useDoctorEmail(): string | null {
-  return useSyncExternalStore(
-    subscribeNoop,
-    () => getDoctorSession()?.email ?? null,
-    () => null,
-  );
-}
-
 /**
  * Authenticated Doctor Side shell:
+ * - Verifies session via HTTP-only cookie (GET /doctor/auth/me)
+ * - Redirects to login when session is expired or invalid
  * - #123B70 top header with menu icon, MediCue AI logo, and interactive doctor profile/logout menu
  * - Controlled collapsible sidebar closed by default, displaying only approved Doctor categories
  */
@@ -38,7 +30,16 @@ export function DoctorShell({ children }: DoctorShellProps) {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
-  const doctorEmail = useDoctorEmail();
+
+  const { data: session, isLoading, isError } = useDoctorVerifySession();
+
+  useEffect(() => {
+    if (isLoading) return;
+    if (isError || !session) {
+      router.push(ROUTES.doctor.login);
+      return;
+    }
+  }, [isLoading, isError, session, router]);
 
   useEffect(() => {
     if (!isProfileOpen) return;
@@ -66,11 +67,17 @@ export function DoctorShell({ children }: DoctorShellProps) {
     };
   }, [isProfileOpen]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setIsProfileOpen(false);
-    clearDoctorSession();
+    await logoutDoctor();
     router.push(ROUTES.doctor.login);
   };
+
+  if (isLoading) {
+    return null;
+  }
+
+  const doctorEmail = session?.message.match(/for (.+)\./)?.[1] ?? "Doctor Account";
 
   return (
     <div className="min-h-screen flex flex-col bg-ice-blue">
@@ -107,7 +114,7 @@ export function DoctorShell({ children }: DoctorShellProps) {
 
               <span className="hidden sm:flex flex-col items-start leading-tight text-left">
                 <span className="font-sans text-xs font-medium text-clinical-white max-w-40 truncate">
-                  {doctorEmail ?? "Doctor Account"}
+                  {doctorEmail}
                 </span>
                 <span className="font-medical text-[10px] text-ice-blue">
                   Doctor Role
@@ -144,7 +151,7 @@ export function DoctorShell({ children }: DoctorShellProps) {
               >
                 <div className="px-3.5 py-2 border-b border-navy-grey">
                   <p className="font-sans text-xs font-semibold text-charcoal truncate">
-                    {doctorEmail ?? "Doctor Session"}
+                    {doctorEmail}
                   </p>
                   <p className="font-medical text-[11px] text-medical-blue mt-0.5">
                     Doctor Portal
@@ -182,7 +189,6 @@ export function DoctorShell({ children }: DoctorShellProps) {
                   role="menuitem"
                   onClick={() => {
                     setIsProfileOpen(false);
-                    clearDoctorSession();
                     router.push(ROUTES.home);
                   }}
                   className="w-full px-3.5 py-2 text-left text-sm font-sans text-charcoal hover:bg-ice-blue hover:text-medical-blue active:bg-navy-grey/60 cursor-pointer transition-colors duration-150 flex items-center gap-2.5"

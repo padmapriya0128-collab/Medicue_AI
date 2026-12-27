@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.core.database import get_db, AsyncSessionLocal
-from app.core.security import decode_session_token
+from app.core.security import decode_session_token, hash_session_token
 from app.models.user import User, Session
 
 
@@ -38,7 +38,7 @@ async def get_current_user(
     # Verify session exists in database and is not expired
     result = await db.execute(
         select(Session).where(
-            Session.token_hash == session_token,
+            Session.token_hash == hash_session_token(session_token),
             Session.user_id == UUID(user_id),
             Session.expires_at > __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
         )

@@ -14,6 +14,7 @@ import {
   CardTitle,
   EmptyState,
   Input,
+  Modal,
   Spinner,
   Table,
   TableBody,
@@ -23,7 +24,11 @@ import {
   TableRow,
 } from "@/components/ui";
 import { ROUTES } from "@/lib/navigation/routes";
-import { usePatientScans } from "@/lib/queries/usePatientRecords";
+import {
+  useDeletePatientScan,
+  usePatientGeneratedReports,
+  usePatientScans,
+} from "@/lib/queries/usePatientRecords";
 import type { ScanReviewStatus } from "@/types";
 
 type StatusFilter = "all" | ScanReviewStatus;
@@ -36,6 +41,19 @@ const STATUS_TABS: { value: StatusFilter; label: string }[] = [
 
 export default function PatientScanHistoryPage() {
   const { data: scans = [], isLoading, isError, error, refetch } = usePatientScans();
+  const {
+    data: generatedReports = [],
+    isLoading: isGeneratedLoading,
+    isError: isGeneratedError,
+    error: generatedError,
+    refetch: refetchGenerated,
+  } = usePatientGeneratedReports();
+  const { mutateAsync: deleteScan, isPending: isDeletingScan } = useDeletePatientScan();
+  const [scanToDelete, setScanToDelete] = useState<{ id: string; title: string } | null>(
+    null,
+  );
+  const [deleteSuccess, setDeleteSuccess] = useState<{ title: string } | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -52,6 +70,24 @@ export default function PatientScanHistoryPage() {
       return matchesStatus && matchesSearch;
     });
   }, [scans, statusFilter, searchQuery]);
+
+  const handleConfirmDeleteScan = async () => {
+    if (!scanToDelete || isDeletingScan) return;
+    const target = scanToDelete;
+    try {
+      await deleteScan(target.id);
+      setDeleteSuccess({ title: target.title });
+      setDeleteError(null);
+      await refetch();
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : "Failed to delete X-ray record.",
+      );
+      setDeleteSuccess(null);
+    } finally {
+      setScanToDelete(null);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -172,6 +208,43 @@ export default function PatientScanHistoryPage() {
         </CardHeader>
 
         <CardContent className="space-y-4">
+          {deleteSuccess && (
+            <Alert
+              variant="info"
+              title="X-ray record deleted"
+              action={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setDeleteSuccess(null)}
+                >
+                  Close
+                </Button>
+              }
+            >
+              &quot;{deleteSuccess.title}&quot; has been deleted from your scan
+              history.
+            </Alert>
+          )}
+
+          {deleteError && (
+            <Alert
+              variant="alert"
+              title="Unable to Delete X-Ray Record"
+              action={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setDeleteError(null)}
+                >
+                  Close
+                </Button>
+              }
+            >
+              {deleteError}
+            </Alert>
+          )}
+
           {isLoading ? (
             <div className="py-12 flex items-center justify-center gap-2 text-medical-blue">
               <Spinner size="md" label="Loading scan history" />
@@ -226,11 +299,7 @@ export default function PatientScanHistoryPage() {
                     ? "Your uploaded X-rays and review progress will appear here once connected to the backend."
                     : "Try clearing your search or switching the status filter."
                 }
-                backendNote={
-                  scans.length === 0
-                    ? "TODO(backend): Connect GET /patient/scans via TanStack Query in Phase 12"
-                    : undefined
-                }
+                backendNote={undefined}
                 action={
                   scans.length === 0 ? (
                     <Link href={ROUTES.patient.uploadXray}>
@@ -267,14 +336,18 @@ export default function PatientScanHistoryPage() {
                     <TableCell className="font-medical text-xs">
                       {scan.id}
                     </TableCell>
-                    <TableCell className="font-medium">{scan.title}</TableCell>
+                    <TableCell className="font-medium">
+                      {scan.title}
+                    </TableCell>
                     <TableCell className="font-medical text-xs">
                       {scan.uploadedAt}
                     </TableCell>
                     <TableCell>
                       <Badge
                         variant={
-                          scan.status === "verified" ? "solid-primary" : "info"
+                          scan.status === "verified"
+                            ? "solid-primary"
+                            : "info"
                         }
                       >
                         {scan.status.replace("_", " ")}
@@ -296,6 +369,19 @@ export default function PatientScanHistoryPage() {
                             Compare
                           </Button>
                         </Link>
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          disabled={isDeletingScan}
+                          onClick={() =>
+                            setScanToDelete({
+                              id: scan.id,
+                              title: scan.title,
+                            })
+                          }
+                        >
+                          Delete
+                        </Button>
                       </div>
                     </TableCell>
                   </TableRow>
@@ -305,6 +391,111 @@ export default function PatientScanHistoryPage() {
           )}
         </CardContent>
       </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Generated Reports</CardTitle>
+          <CardDescription>
+            All PDF reports generated for your account.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {isGeneratedLoading ? (
+            <div className="py-12 flex items-center justify-center gap-2 text-medical-blue">
+              <Spinner size="md" label="Loading generated reports" />
+              <span className="font-sans text-sm text-charcoal">
+                Loading generated reports...
+              </span>
+            </div>
+          ) : isGeneratedError ? (
+            <Alert
+              variant="alert"
+              title="Unable to Load Generated Reports"
+              action={
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={() => refetchGenerated()}
+                >
+                  Retry
+                </Button>
+              }
+            >
+              {generatedError.message}
+            </Alert>
+          ) : generatedReports.length === 0 ? (
+            <EmptyState
+              title="No Generated Reports Yet"
+              description="Generated reports will appear here once created."
+            />
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Report Title</TableHead>
+                  <TableHead>Report Type</TableHead>
+                  <TableHead>Created</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {generatedReports.map((report) => (
+                  <TableRow key={report.id}>
+                    <TableCell className="font-medium">
+                      {report.title}
+                    </TableCell>
+                    <TableCell className="font-medical text-xs">
+                      {report.reportType}
+                    </TableCell>
+                    <TableCell className="font-medical text-xs">
+                      {report.generatedAt}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      <Modal
+        isOpen={scanToDelete !== null}
+        onClose={() => {
+          if (!isDeletingScan) setScanToDelete(null);
+        }}
+        title="Delete Uploaded X-Ray Record"
+        description="This action permanently removes the uploaded X-ray image and its dependent analysis records."
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setScanToDelete(null)}
+              disabled={isDeletingScan}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              isLoading={isDeletingScan}
+              loadingText="Deleting..."
+              onClick={handleConfirmDeleteScan}
+              disabled={!scanToDelete}
+            >
+              Delete
+            </Button>
+          </>
+        }
+      >
+        <p className="font-sans text-sm text-charcoal">
+          Are you sure you want to delete this uploaded X-ray record?
+        </p>
+        {scanToDelete && (
+          <p className="font-medical text-xs text-charcoal/70 mt-2">
+            {scanToDelete.title} ({scanToDelete.id})
+          </p>
+        )}
+      </Modal>
     </div>
   );
 }

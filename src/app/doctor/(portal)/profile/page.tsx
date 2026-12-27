@@ -170,9 +170,8 @@ export default function DoctorProfilePage() {
                 </dl>
               ) : (
                 <EmptyState
-                  title="No Doctor Profile Loaded"
-                  description="Your clinician profile details will populate here once connected to Saniya's backend."
-                  backendNote="TODO(backend): Connect GET /doctor/profile"
+                  title="No Clinician Profile Returned"
+                  description="Your profile record could not be retrieved. It may not be set up yet."
                 />
               )}
             </CardContent>

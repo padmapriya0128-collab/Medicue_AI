@@ -22,6 +22,8 @@ export const queryKeys = {
     doctorProfile: (doctorId: string) =>
       [...queryKeys.patient.doctors(), doctorId] as const,
     appointments: () => [...queryKeys.patient.all, "appointments"] as const,
+    doctorAvailability: (doctorId: string, date: string) =>
+      [...queryKeys.patient.doctors(), doctorId, "availability", date] as const,
     community: () => [...queryKeys.patient.all, "community"] as const,
     communityPrograms: (type: string) =>
       [...queryKeys.patient.community(), type] as const,

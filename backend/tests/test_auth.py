@@ -175,3 +175,73 @@ async def test_session_cookie_security(client: AsyncClient):
     cookies = response.cookies
     session_cookie = cookies["medicue_session"]
     assert session_cookie
+
+
+@pytest.mark.asyncio
+async def test_session_stores_sha256_digest_not_raw_jwt(client: AsyncClient, db_session):
+    from sqlalchemy import select
+    from app.core.security import decode_session_token, hash_session_token
+    from app.models.user import Session
+
+    # Patient register
+    reg_patient = await client.post("/patient/auth/register", json=REGISTER_PAYLOAD)
+    assert reg_patient.status_code == 201
+    patient_cookie = reg_patient.cookies["medicue_session"]
+    assert decode_session_token(patient_cookie) is not None
+    expected_patient_hash = hash_session_token(patient_cookie)
+    assert len(expected_patient_hash) == 64
+
+    rows = (await db_session.execute(select(Session))).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].token_hash == expected_patient_hash
+    assert rows[0].token_hash != patient_cookie
+
+    me_patient = await client.get("/patient/auth/me")
+    assert me_patient.status_code == 200
+
+    # Patient login
+    login_patient = await client.post("/patient/auth/login", json=LOGIN_PAYLOAD)
+    assert login_patient.status_code == 200
+    patient_login_cookie = login_patient.cookies["medicue_session"]
+    assert decode_session_token(patient_login_cookie) is not None
+    assert (
+        await db_session.execute(
+            select(Session).where(Session.token_hash == hash_session_token(patient_login_cookie))
+        )
+    ).scalar_one_or_none() is not None
+    assert (await client.get("/patient/auth/me")).status_code == 200
+
+    # Doctor register
+    doc_payload = {
+        "fullName": "Dr. Digest Check",
+        "email": "digest.doc@example.com",
+        "specialty": "Pulmonology",
+        "registrationNumber": "REG-DIGEST-001",
+        "password": "DoctorPassword123",
+    }
+    reg_doc = await client.post("/doctor/auth/register", json=doc_payload)
+    assert reg_doc.status_code == 201
+    doc_cookie = reg_doc.cookies["medicue_session"]
+    assert decode_session_token(doc_cookie) is not None
+    assert len(hash_session_token(doc_cookie)) == 64
+    assert (
+        await db_session.execute(
+            select(Session).where(Session.token_hash == hash_session_token(doc_cookie))
+        )
+    ).scalar_one_or_none() is not None
+    assert (await client.get("/doctor/auth/me")).status_code == 200
+
+    # Doctor login
+    login_doc = await client.post(
+        "/doctor/auth/login",
+        json={"email": doc_payload["email"], "password": doc_payload["password"]},
+    )
+    assert login_doc.status_code == 200
+    doc_login_cookie = login_doc.cookies["medicue_session"]
+    assert decode_session_token(doc_login_cookie) is not None
+    assert (
+        await db_session.execute(
+            select(Session).where(Session.token_hash == hash_session_token(doc_login_cookie))
+        )
+    ).scalar_one_or_none() is not None
+    assert (await client.get("/doctor/auth/me")).status_code == 200

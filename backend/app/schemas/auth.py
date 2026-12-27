@@ -225,6 +225,7 @@ class AppointmentBookingRequest(BaseModel):
     timeSlot: str
     consultationType: str  # "in_person" | "teleconsultation"
     reasonForVisit: Optional[str] = Field(max_length=400, default=None)
+    attachedScanId: Optional[str] = None
 
     @field_validator("consultationType")
     @classmethod
@@ -251,6 +252,9 @@ class PatientAppointmentResponse(BaseModel):
     consultationType: str
     status: str  # "pending" | "confirmed" | "cancelled"
     locationOrLink: Optional[str] = None
+    reasonForVisit: Optional[str] = None
+    attachedScanId: Optional[str] = None
+    attachedScanTitle: Optional[str] = None
 
 
 # ---- Appointment (Doctor) ----
@@ -264,6 +268,15 @@ class DoctorAppointmentItemResponse(BaseModel):
     consultationType: str
     status: str  # "pending" | "confirmed" | "rescheduled" | "cancelled"
     reasonForVisit: Optional[str] = None
+    attachedScanId: Optional[str] = None
+    attachedScanTitle: Optional[str] = None
+    attachedScanCategory: Optional[str] = None
+    attachedScanUploadedAt: Optional[str] = None
+    attachedScanImageUrl: Optional[str] = None
+    attachedScanImageAvailable: Optional[bool] = None
+    attachedScanAiStatus: Optional[str] = None
+    attachedScanTopFinding: Optional[str] = None
+    attachedScanAiConfidence: Optional[float] = None
 
 
 class DoctorAppointmentActionRequest(BaseModel):
@@ -405,15 +418,38 @@ class SimplifyReportRequest(BaseModel):
 
 
 class SimplifiedTerm(BaseModel):
-    medicalTerm: str
-    plainExplanation: str
+    term: str
+    simpleMeaning: str
+    context: Optional[str] = None
+
+
+class SimplificationScanSummary(BaseModel):
+    scanLabel: str
+    scanId: str
+    scanTitle: Optional[str] = None
+    analysisId: str
+    analyzedAt: Optional[str] = None
+    modelIdentifier: Optional[str] = None
+    modelVersion: Optional[str] = None
+    gradCamAvailable: bool = False
+    status: str
+    highestLabel: Optional[str] = None
+    highestScore: Optional[float] = None
+    observation: str
+    scores: dict[str, Optional[float]] = Field(default_factory=dict)
 
 
 class SimplificationResult(BaseModel):
     reportId: Optional[str] = None
+    reportTitle: Optional[str] = None
+    reportDate: Optional[str] = None
+    reportSource: Optional[str] = None  # "medical_report" | "generated_report" | "manual_text"
     simplifiedOverview: str
     termBreakdowns: list[SimplifiedTerm] = Field(default_factory=list)
-    questionsForDoctor: list[str] = Field(default_factory=list)
+    findingsExplanation: Optional[str] = None
+    importantObservations: list[str] = Field(default_factory=list)
+    scanSummaries: list[SimplificationScanSummary] = Field(default_factory=list)
+    doctorQuestions: list[str] = Field(default_factory=list)
     disclaimer: str = AI_DISCLAIMER
 
 
@@ -422,15 +458,40 @@ class ScanComparisonScan(BaseModel):
     title: str
     scanCategory: Optional[str] = None
     uploadedAt: str
+    examinationDate: Optional[str] = None
+    dateSource: str = "upload_date"
+    dateLabel: str = "Upload date"
     status: str
     imageUrl: Optional[str] = None
     resolution: Optional[str] = None
     viewType: Optional[str] = None
     exposure: Optional[str] = None
+    analysisId: Optional[str] = None
     analysisStatus: Optional[str] = None
+    modelIdentifier: Optional[str] = None
+    modelVersion: Optional[str] = None
     predictedClass: Optional[str] = None
     confidence: Optional[float] = None
     findings: Optional[str] = None
+
+
+class PathologyComparisonResponse(BaseModel):
+    label: str
+    baselineScore: Optional[float] = None
+    followupScore: Optional[float] = None
+    scoreDifference: Optional[float] = None
+    baselineDetected: Optional[bool] = None
+    followupDetected: Optional[bool] = None
+    direction: str  # "increased" | "decreased" | "unchanged" | "unavailable"
+    meaningfulChange: bool = False
+    category: str
+    explanation: str
+
+
+class ImageComparisonStatusResponse(BaseModel):
+    performed: bool = False
+    method: str = "side_by_side_visual_only"
+    reason: str
 
 
 class ScanComparisonResponse(BaseModel):
@@ -439,6 +500,21 @@ class ScanComparisonResponse(BaseModel):
     comparisonSummary: str
     timeSpanLabel: Optional[str] = None
     historicalFindings: list[str] = Field(default_factory=list)
+    comparisonStatus: str = "insufficient_analysis"
+    statusMessage: str = ""
+    detectionThreshold: float = 0.5
+    meaningfulChangeThreshold: float = 0.05
+    modelIdentifier: Optional[str] = None
+    modelVersion: Optional[str] = None
+    disclaimer: str = AI_DISCLAIMER
+    imageComparison: ImageComparisonStatusResponse
+    allPathologies: list[PathologyComparisonResponse] = Field(default_factory=list)
+    improvedFindings: list[PathologyComparisonResponse] = Field(default_factory=list)
+    newFindings: list[PathologyComparisonResponse] = Field(default_factory=list)
+    persistentFindings: list[PathologyComparisonResponse] = Field(default_factory=list)
+    worsenedFindings: list[PathologyComparisonResponse] = Field(default_factory=list)
+    noLongerDetectedFindings: list[PathologyComparisonResponse] = Field(default_factory=list)
+    missingPathologies: list[str] = Field(default_factory=list)
 
 
 class DoctorAssessmentCreateRequest(BaseModel):
@@ -467,6 +543,183 @@ class DoctorAssessmentResponse(BaseModel):
     notes: Optional[str] = None
     createdAt: str
     updatedAt: str
+
+
+# ---- Doctor Schedule ----
+
+class DoctorScheduleCreateRequest(BaseModel):
+    dayOfWeek: int = Field(ge=0, le=6, description="0=Monday, 6=Sunday")
+    startTime: str = Field(pattern=r"^([01]\d|2[0-3]):([0-5]\d)$", description="HH:MM format")
+    endTime: str = Field(pattern=r"^([01]\d|2[0-3]):([0-5]\d)$", description="HH:MM format")
+    slotDurationMinutes: int = Field(default=30, ge=15, le=480)
+    breakStartTime: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):([0-5]\d)$")
+    breakEndTime: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):([0-5]\d)$")
+    allowInPerson: bool = True
+    allowTeleconsultation: bool = True
+    isActive: bool = True
+
+    @field_validator("endTime")
+    @classmethod
+    def end_after_start(cls, v: str, info) -> str:
+        if "startTime" in info.data and v <= info.data["startTime"]:
+            raise ValueError("endTime must be after startTime")
+        return v
+
+    @field_validator("breakEndTime")
+    @classmethod
+    def validate_break_range(cls, v: Optional[str], info) -> Optional[str]:
+        b_start = info.data.get("breakStartTime")
+        if (b_start is None) != (v is None):
+            raise ValueError("Both breakStartTime and breakEndTime must be provided together.")
+        if b_start is not None and v is not None:
+            if v <= b_start:
+                raise ValueError("breakEndTime must be after breakStartTime.")
+            start = info.data.get("startTime")
+            end = info.data.get("endTime")
+            if start and end and (b_start < start or v > end):
+                raise ValueError("Break period must fall within working hours.")
+        return v
+
+    @field_validator("allowTeleconsultation")
+    @classmethod
+    def at_least_one_mode(cls, v: bool, info) -> bool:
+        if not v and not info.data.get("allowInPerson", True):
+            raise ValueError("At least one consultation type (in-person or teleconsultation) must be enabled.")
+        return v
+
+
+class DoctorScheduleBulkCreateRequest(BaseModel):
+    daysOfWeek: list[int] = Field(min_length=1, max_length=7)
+    startTime: str = Field(pattern=r"^([01]\d|2[0-3]):([0-5]\d)$", description="HH:MM format")
+    endTime: str = Field(pattern=r"^([01]\d|2[0-3]):([0-5]\d)$", description="HH:MM format")
+    slotDurationMinutes: int = Field(default=30, ge=15, le=480)
+    breakStartTime: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):([0-5]\d)$")
+    breakEndTime: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):([0-5]\d)$")
+    allowInPerson: bool = True
+    allowTeleconsultation: bool = True
+    isActive: bool = True
+    conflictMode: str = Field(default="error", pattern=r"^(error|add|replace)$")
+
+    @field_validator("daysOfWeek")
+    @classmethod
+    def validate_days(cls, v: list[int]) -> list[int]:
+        if not v:
+            raise ValueError("Select at least one weekday.")
+        unique_days = sorted(set(v))
+        for d in unique_days:
+            if d < 0 or d > 6:
+                raise ValueError("Each dayOfWeek must be between 0 (Monday) and 6 (Sunday).")
+        return unique_days
+
+    @field_validator("endTime")
+    @classmethod
+    def bulk_end_after_start(cls, v: str, info) -> str:
+        if "startTime" in info.data and v <= info.data["startTime"]:
+            raise ValueError("endTime must be after startTime")
+        return v
+
+    @field_validator("breakEndTime")
+    @classmethod
+    def bulk_validate_break_range(cls, v: Optional[str], info) -> Optional[str]:
+        b_start = info.data.get("breakStartTime")
+        if (b_start is None) != (v is None):
+            raise ValueError("Both breakStartTime and breakEndTime must be provided together.")
+        if b_start is not None and v is not None:
+            if v <= b_start:
+                raise ValueError("breakEndTime must be after breakStartTime.")
+            start = info.data.get("startTime")
+            end = info.data.get("endTime")
+            if start and end and (b_start < start or v > end):
+                raise ValueError("Break period must fall within working hours.")
+        return v
+
+
+class DoctorScheduleBulkDayResult(BaseModel):
+    dayOfWeek: int
+    status: str  # "created" | "replaced" | "conflict"
+    message: str
+    scheduleId: Optional[str] = None
+
+
+class DoctorScheduleBulkCreateResponse(BaseModel):
+    hasConflicts: bool
+    results: list[DoctorScheduleBulkDayResult]
+    createdCount: int
+    replacedCount: int
+    conflictCount: int
+
+
+class DoctorScheduleUpdateRequest(BaseModel):
+    dayOfWeek: Optional[int] = Field(default=None, ge=0, le=6)
+    startTime: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):([0-5]\d)$")
+    endTime: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):([0-5]\d)$")
+    slotDurationMinutes: Optional[int] = Field(default=None, ge=15, le=480)
+    breakStartTime: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):([0-5]\d)$")
+    breakEndTime: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):([0-5]\d)$")
+    allowInPerson: Optional[bool] = None
+    allowTeleconsultation: Optional[bool] = None
+    isActive: Optional[bool] = None
+
+
+class DoctorScheduleResponse(BaseModel):
+    id: str
+    doctorId: str
+    dayOfWeek: int
+    startTime: str
+    endTime: str
+    slotDurationMinutes: int
+    breakStartTime: Optional[str] = None
+    breakEndTime: Optional[str] = None
+    allowInPerson: bool = True
+    allowTeleconsultation: bool = True
+    isActive: bool
+    createdAt: str
+    updatedAt: str
+
+
+class DoctorScheduleExceptionCreateRequest(BaseModel):
+    exceptionDate: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    exceptionType: str
+    startTime: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):([0-5]\d)$")
+    endTime: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):([0-5]\d)$")
+    slotDurationMinutes: Optional[int] = Field(default=None, ge=15, le=480)
+    breakStartTime: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):([0-5]\d)$")
+    breakEndTime: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):([0-5]\d)$")
+    allowInPerson: bool = True
+    allowTeleconsultation: bool = True
+    reason: Optional[str] = Field(default=None, max_length=255)
+
+    @field_validator("exceptionType")
+    @classmethod
+    def validate_exception_type(cls, v: str) -> str:
+        allowed = ("unavailable", "leave", "special_availability")
+        if v not in allowed:
+            raise ValueError(f"exceptionType must be one of: {', '.join(allowed)}.")
+        return v
+
+
+class DoctorScheduleExceptionResponse(BaseModel):
+    id: str
+    doctorId: str
+    exceptionDate: str
+    exceptionType: str
+    startTime: Optional[str] = None
+    endTime: Optional[str] = None
+    slotDurationMinutes: Optional[int] = None
+    breakStartTime: Optional[str] = None
+    breakEndTime: Optional[str] = None
+    allowInPerson: bool = True
+    allowTeleconsultation: bool = True
+    reason: Optional[str] = None
+    createdAt: str
+    updatedAt: str
+
+
+class DoctorAvailabilityResponse(BaseModel):
+    slots: list[str]
+    hasSchedule: bool = True
+    timezone: str = "Asia/Kolkata"
+    message: Optional[str] = None
 
 
 # ---- Medical Records ----
@@ -533,6 +786,11 @@ class MedicalReportResponse(BaseModel):
     verifiedAt: Optional[str] = None
     medicalRecordId: Optional[str] = None
     caseId: Optional[str] = None
+    downloadUrl: Optional[str] = None
+    reportType: Optional[str] = None
+    generationStatus: Optional[str] = None
+    fileSizeBytes: Optional[int] = None
+    pageCount: Optional[int] = None
 
 
 # ---- Scans ----
@@ -763,14 +1021,62 @@ class CommunityProgramResponse(BaseModel):
     organizer: str
     description: str
     location: str
+    city: Optional[str] = None
+    state: Optional[str] = None
+    country: Optional[str] = "India"
+    venue: Optional[str] = None
+    timezoneName: Optional[str] = "Asia/Kolkata"
+    deliveryMode: Optional[str] = "offline"
+    costStatus: Optional[str] = "unspecified"
+    costLabel: Optional[str] = "Fee not specified"
     dateLabel: str
     scheduleLabel: str
     registrationUrl: Optional[str] = None
+    officialEventUrl: Optional[str] = None
+    sourceUrl: Optional[str] = None
+    sourceName: Optional[str] = None
+    sourceUrls: list[str] = Field(default_factory=list)
+    posterUrl: Optional[str] = None
+    trustLevel: Optional[str] = "public_organization"
+    trustLabel: Optional[str] = "Source information needs verification"
+    lastVerifiedAt: Optional[str] = None
+    isDiscovered: bool = False
     seatsInfo: Optional[str] = None
     topics: list[str] = Field(default_factory=list)
     status: str
     startsAt: str
     endsAt: str
+
+
+class EventSourceResponse(BaseModel):
+    id: str
+    name: str
+    baseUrl: str
+    sourceCategory: str
+    geographicCoverage: str
+    sourceType: str
+    collectionMethod: str
+    allowedDomains: list[str] = Field(default_factory=list)
+    enabled: bool
+    trustLevel: str
+    robotsStatus: str
+    usageRestrictions: Optional[str] = None
+    lastCheckedAt: Optional[str] = None
+    lastSuccessfulAt: Optional[str] = None
+    lastError: Optional[str] = None
+
+
+class EventCollectionRunResponse(BaseModel):
+    id: str
+    sourceId: str
+    startedAt: str
+    finishedAt: Optional[str] = None
+    status: str
+    eventsFound: int
+    eventsCreated: int
+    eventsUpdated: int
+    eventsSkipped: int
+    errorMessage: Optional[str] = None
 
 
 class CommunityProgramCreateRequest(BaseModel):

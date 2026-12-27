@@ -7,8 +7,6 @@ import React from "react";
 import { useForm } from "react-hook-form";
 import { AuthLayout, PasswordField } from "@/components/patient";
 import { Alert, Button, Input } from "@/components/ui";
-import { API_BASE_URL } from "@/lib/api/client";
-import { savePatientSession } from "@/lib/auth/patientSession";
 import { ROUTES } from "@/lib/navigation/routes";
 import { usePatientLogin } from "@/lib/queries/usePatientAuth";
 import {
@@ -16,15 +14,29 @@ import {
   type PatientLoginInput,
 } from "@/lib/schemas/auth";
 
+const emptySubscribe = () => () => {};
+
 export default function PatientLoginPage() {
   const router = useRouter();
   const loginMutation = usePatientLogin();
+  const isHydrated = React.useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false,
+  );
+
+  React.useEffect(() => {
+    if (typeof window !== "undefined" && window.location.search) {
+      const params = new URLSearchParams(window.location.search);
+      if (params.has("password") || params.has("email")) {
+        router.replace(ROUTES.patient.login);
+      }
+    }
+  }, [router]);
 
   const {
     register,
     handleSubmit,
-    getValues,
-    trigger,
     formState: { errors },
   } = useForm<PatientLoginInput>({
     resolver: zodResolver(patientLoginSchema),
@@ -38,20 +50,8 @@ export default function PatientLoginPage() {
     loginMutation.reset();
     loginMutation.mutate(values, {
       onSuccess: () => {
-        savePatientSession(values.email);
         router.push(ROUTES.patient.dashboard);
       },
-    });
-  };
-
-  const handleTestInvalidCredentials = async () => {
-    const isValid = await trigger();
-    if (!isValid) return;
-
-    loginMutation.reset();
-    loginMutation.mutate({
-      ...getValues(),
-      simulateInvalidCredentials: true,
     });
   };
 
@@ -72,6 +72,7 @@ export default function PatientLoginPage() {
       }
     >
       <form
+        method="post"
         onSubmit={handleSubmit(onSubmit)}
         noValidate
         className="space-y-4"
@@ -126,7 +127,7 @@ export default function PatientLoginPage() {
         )}
 
         {loginMutation.isSuccess && (
-          <Alert variant="info" title="Credentials Validated">
+          <Alert variant="info" title="Sign In Successful">
             {loginMutation.data.message}
           </Alert>
         )}
@@ -136,31 +137,12 @@ export default function PatientLoginPage() {
           variant="primary"
           size="lg"
           fullWidth
+          disabled={!isHydrated || loginMutation.isPending}
           isLoading={loginMutation.isPending}
           loadingText="Signing in..."
         >
           Sign In
         </Button>
-
-        {!API_BASE_URL && (
-          <div className="pt-2 border-t border-navy-grey space-y-2">
-            <p className="font-medical text-[11px] text-charcoal/70">
-              TODO(backend): Backend authentication connects in Phase 12. You
-              can verify invalid credential error handling below after entering
-              valid format inputs.
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              fullWidth
-              disabled={loginMutation.isPending}
-              onClick={handleTestInvalidCredentials}
-            >
-              Test Incorrect Credentials Error
-            </Button>
-          </div>
-        )}
       </form>
     </AuthLayout>
   );

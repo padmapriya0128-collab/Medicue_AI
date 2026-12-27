@@ -1,6 +1,6 @@
-from pydantic_settings import BaseSettings
 from typing import List
 from pydantic import field_validator
+from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
@@ -19,12 +19,17 @@ class Settings(BaseSettings):
     # CORS
     CORS_ORIGINS: List[str] = ["http://localhost:3000"]
 
-    # Database (PostgreSQL)
+    # Database (SQLite for local dev, PostgreSQL for deployment)
     DATABASE_URL: str
+    DB_AUTO_CREATE_TABLES: bool = True
 
-    # File Storage
+    # File Storage ("local" or "supabase")
     STORAGE_TYPE: str = "local"
     LOCAL_STORAGE_PATH: str = "./uploads"
+    SUPABASE_URL: str = ""
+    SUPABASE_SERVICE_ROLE_KEY: str = ""
+    SUPABASE_STORAGE_BUCKET: str = "medicue-private"
+    SUPABASE_STORAGE_TIMEOUT_SECONDS: float = 30.0
     MAX_XRAY_SIZE_MB: int = 15
     MAX_REPORT_SIZE_MB: int = 10
 
@@ -35,12 +40,14 @@ class Settings(BaseSettings):
     AI_CLASS_LABELS: str = ""  # comma-separated
     AI_INPUT_SIZE: int = 224
     AI_TARGET_LAYER: str = ""
-    # Hosted chest X-ray model (Hugging Face Space)
+    # Hosted chest X-ray model (generic inference endpoint)
     HOSTED_CHEST_MODEL_ENABLED: bool = False
-    HOSTED_CHEST_MODEL_URL: str = "https://samer17-chest-xray-classifier-demo.hf.space"
-    HOSTED_CHEST_MODEL_ENDPOINT: str = "/predict"
-    HOSTED_CHEST_MODEL_TIMEOUT_SECONDS: float = 60.0
-    HF_TOKEN: str = ""
+    HOSTED_CHEST_MODEL_URL: str = ""
+    HOSTED_CHEST_MODEL_API_KEY: str = ""
+    HOSTED_CHEST_MODEL_TIMEOUT_SECONDS: float = 180.0
+    # Follow-up comparison thresholds (TorchXRayVision calibrated sigmoid probabilities in [0, 1])
+    COMPARISON_DETECTION_THRESHOLD: float = 0.5
+    COMPARISON_MEANINGFUL_CHANGE_THRESHOLD: float = 0.05
     # Knowledge base / RAG
     KNOWLEDGE_INGESTION_TOKEN: str = ""
     RAG_CHUNK_SIZE: int = 1200
@@ -77,7 +84,17 @@ class Settings(BaseSettings):
     @classmethod
     def parse_cors_origins(cls, v):
         if isinstance(v, str):
-            return [s.strip() for s in v.split(",") if s.strip()]
+            raw = v.strip()
+            if raw.startswith("["):
+                import json
+
+                try:
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, list):
+                        return [str(s).strip() for s in parsed if str(s).strip()]
+                except json.JSONDecodeError:
+                    pass
+            return [s.strip() for s in raw.split(",") if s.strip()]
         return v
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "ignore"}

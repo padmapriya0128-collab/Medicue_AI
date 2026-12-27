@@ -39,3 +39,27 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+# Playwright CLI output (may contain credentials)
+.playwright-cli/
+
+# Local SQLite databases, journals, and backups
+**/*.db
+**/*.db-*
+**/*.db.backup*
+**/*.sqlite
+**/*.sqlite3
+backend/*.db
+backend/*.db-wal
+backend/*.db-shm
+backend/*.db.backup*
+backend/*-backup-*.db
+
+# Local uploaded files and generated reports
+backend/uploads/
+
+# Temporary browser/test artifacts
+.playwright-mcp/
+
+# Python bytecode and cache directories
+**/__pycache__/
+*.py[cod]

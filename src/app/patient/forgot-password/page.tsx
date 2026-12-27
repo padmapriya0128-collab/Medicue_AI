@@ -74,7 +74,7 @@ export default function PatientForgotPasswordPage() {
         {forgotMutation.isSuccess && (
           <Alert
             variant="info"
-            title="Reset Request Ready"
+            title="Reset Request Received"
             action={
               <Button
                 type="button"
